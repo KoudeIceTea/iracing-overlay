@@ -51,7 +51,10 @@ internal sealed class FuelRow(string id, string label) : ObservableObject
     private string _usage = "—", _remaining = "—", _pits = "—";
     public string Usage { get => _usage; private set => Set(ref _usage, value); }
     public string Remaining { get => _remaining; private set => Set(ref _remaining, value); }
-    /// <summary>Races only: fuel stops still needed at this consumption (0 = you can make it to the end).</summary>
+    /// <summary>
+    /// Races only: tanks of fuel still needed beyond what's on board at this consumption (0.00 = you can make it to
+    /// the end; 1.35 = two stops, the second one a short one).
+    /// </summary>
     public string PitsToEnd { get => _pits; private set => Set(ref _pits, value); }
 
     public void Update(FuelSnapshot fuel)
@@ -63,10 +66,10 @@ internal sealed class FuelRow(string id, string label) : ObservableObject
             _ => null,
         };
         Usage = burn?.ToString("0.00", CultureInfo.InvariantCulture) ?? "—";
-        Remaining = burn > 0 && fuel.Level.HasValue
-            ? (fuel.Level.Value / burn.Value).ToString("0.0", CultureInfo.InvariantCulture) : "—";
-        // Fuel still needed beyond what's on board, in full tanks, rounded up.
-        PitsToEnd = burn > 0 && fuel.LapsToGo is double toGo && fuel.Level is double level && fuel.Capacity is > 0 and double tank
-            ? Math.Max(0, Math.Ceiling((toGo * burn.Value - level) / tank - 1e-9)).ToString(CultureInfo.InvariantCulture) : "—";
+        // Both from the fuel on board at the line, so they change with the consumption, once a lap.
+        Remaining = burn > 0 && fuel.LineLevel is double atLine
+            ? (atLine / burn.Value).ToString("0.00", CultureInfo.InvariantCulture) : "—";
+        PitsToEnd = burn > 0 && fuel.LapsToGo is double toGo && fuel.LineLevel is double level && fuel.Capacity is > 0 and double tank
+            ? Math.Max(0, (toGo * burn.Value - level) / tank).ToString("0.00", CultureInfo.InvariantCulture) : "—";
     }
 }

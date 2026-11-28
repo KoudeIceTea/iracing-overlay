@@ -160,6 +160,19 @@
                                 <CheckBox x:Name="AnimatePositions" Content="Animate position changes" />
                             </DockPanel>
                             <Border Style="{StaticResource RowDivider}" />
+                            <DockPanel Style="{StaticResource SettingRow}">
+                                <TextBlock Style="{StaticResource RowIcon}" Text="&#xE916;" />
+                                <ComboBox x:Name="GapUpdates" DockPanel.Dock="Right" Width="160" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Updates">
+                                    <ComboBoxItem Content="Every lap" />
+                                    <ComboBoxItem Content="Live" />
+                                </ComboBox>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SettingName}" Text="Updates" />
+                                    <TextBlock Style="{StaticResource SettingHint}" Text="Updates the standings table in races live, or every time a driver crosses the finish line." />
+                                </StackPanel>
+                            </DockPanel>
+                            <Border Style="{StaticResource RowDivider}" />
                         </StackPanel>
                         <DockPanel Style="{StaticResource SettingRow}">
                             <TextBlock Style="{StaticResource RowIcon}" Text="&#xE77B;" />

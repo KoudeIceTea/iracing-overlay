@@ -21,8 +21,8 @@ public class OverlayWindow : Window
 {
     internal const double MinScale = 0.5, MaxScale = 2.5;
     private const double BottomAnchorDistance = 48;
-    /// <summary>Room kept for penalty badges beside the table: one flag and its time.</summary>
-    private const double PenaltyGutterWidth = 76;
+    /// <summary>Room kept for penalty badges beside the table: a badge with one flag (3 gap + 33 badge).</summary>
+    private const double PenaltyGutterWidth = 36;
     internal event Action? ScaleChanged;
     private static readonly Brush EditBorderBrush = CreateEditBrush();
 

@@ -166,6 +166,8 @@ public sealed class AppSettings
     [JsonPropertyName("ShowStandingsColumnNames"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? LegacyColumnNames { get; set; }
     public bool AnimateStandingsChanges { get; set; } = true;
+    /// <summary>Races: standings order, gap and interval update live instead of when a car crosses the line.</summary>
+    public bool StandingsLiveUpdates { get; set; }
     public int RelativeCarsAhead { get; set; } = 4;
     public int RelativeCarsBehind { get; set; } = 4;
 

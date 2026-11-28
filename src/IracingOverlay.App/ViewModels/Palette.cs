@@ -13,10 +13,11 @@ public static class Palette
     public static readonly Brush Purple = FromArgb(0xFFC48BFF);     // class best lap
     public static readonly Brush Green = FromArgb(0xFF4ADE80);      // personal best / iRating gain
     public static readonly Brush Red = FromArgb(0xFFF87171);        // iRating loss
-    public static readonly Brush LapsAhead = FromArgb(0xFF9ECCFF);
-    public static readonly Brush LapsBehind = FromArgb(0xFFFFB2A9);
-    public static readonly Brush AheadRow = FromArgb(0x63396AB8);
-    public static readonly Brush BehindRow = FromArgb(0x63AF4140);
+    // Relative lap traffic: red = a car lapping you (laps ahead), blue = a car you're lapping (laps behind).
+    public static readonly Brush LapsAhead = FromArgb(0xFFFFB2A9);
+    public static readonly Brush LapsBehind = FromArgb(0xFF9ECCFF);
+    public static readonly Brush AheadRow = FromArgb(0x63AF4140);
+    public static readonly Brush BehindRow = FromArgb(0x63396AB8);
     public static readonly Brush Transparent = Brushes.Transparent;
 
     public static Brush FocusRow { get; } = CreateFocusRow();

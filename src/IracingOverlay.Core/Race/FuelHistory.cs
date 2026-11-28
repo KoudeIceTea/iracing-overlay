@@ -6,13 +6,13 @@ namespace IracingOverlay.Core.Race;
 /// <param name="Count">Laps measured in this session.</param>
 /// <param name="HistoricalCount">Laps from iRacing's fueldata.ini still in the 10-lap window (10 at the start, one fewer per measured lap).</param>
 /// <param name="InGarage">True when you're not in the car: <paramref name="Level"/> is the setup fuel from the garage.</param>
+/// <param name="LineLevel">Fuel on board as you last crossed the line (follows the fuel while refuelling), so laps
+/// to empty and pits to end change together with the consumption figures, once a lap.</param>
+/// <param name="LapsToGo">Races only: laps your class still had to drive as you last crossed the line, for "pits to end".</param>
 public sealed record FuelSnapshot(double? Level = null, double? Capacity = null, double? Last = null,
     double? Last5 = null, double? Last10 = null, double? Personal = null,
-    double? Minimum = null, double? Maximum = null, int Count = 0, int HistoricalCount = 0, bool InGarage = false)
-{
-    /// <summary>Races only: laps your class still has to drive until the chequered flag, for "pits to end".</summary>
-    public double? LapsToGo { get; init; }
-}
+    double? Minimum = null, double? Maximum = null, int Count = 0, int HistoricalCount = 0, bool InGarage = false,
+    double? LineLevel = null, double? LapsToGo = null);
 
 /// <summary>
 /// Measures line-to-line consumption in litres from live data of your own car while you drive it. iRacing doesn't
@@ -29,11 +29,14 @@ public sealed class FuelHistory
     private int _lastLap;
     private bool _sampling;
     private double? _lineFuel;
+    private double? _levelAtLine, _toGoAtLine;
     private int _count, _historicalCount;
     private double _total;
     private double? _min, _max, _last, _last5, _last10;
 
-    public FuelSnapshot Update(TelemetryFrame frame, SessionData session, int player, int sessionId, int number, double time)
+    /// <param name="lapsToGo">Races: laps your class still has to drive right now.</param>
+    public FuelSnapshot Update(TelemetryFrame frame, SessionData session, int player, int sessionId, int number, double time,
+        double? lapsToGo = null)
     {
         double? capacity = session.FuelCapacity > 0 && double.IsFinite(session.FuelCapacity) ? session.FuelCapacity : null;
 
@@ -49,6 +52,7 @@ public sealed class FuelHistory
             _last = null;
             RecalculateRollingValues();
             _sampling = false;
+            _levelAtLine = _toGoAtLine = null;
         }
         double elapsed = time - _time;
         _time = time;
@@ -73,6 +77,8 @@ public sealed class FuelHistory
                 double line = distance > 0 ? _lastLevel + (raw - _lastLevel) * (1 - _lastPct) / distance : raw;
                 if (_lineFuel is double start && start > line) Record(start - line);
                 _lineFuel = line;
+                _levelAtLine = line;
+                _toGoAtLine = lapsToGo;
             }
             _sampling = true;
             _lastLevel = raw;
@@ -82,14 +88,27 @@ public sealed class FuelHistory
         else _sampling = false;
 
         // Not in the car: show the setup fuel, which is what you'll have when you get in.
-        if (!inCar)
-            return Snapshot(entry ? session.SetupFuel : null, capacity, inGarage: entry && session.SetupFuel.HasValue);
-        return Snapshot(level, capacity, inGarage: false);
+        if (!inCar || level is not double now)
+        {
+            // Kept when you get in: the figures stay as they were until you cross the line.
+            double? setup = entry ? session.SetupFuel : null;
+            _levelAtLine = setup;
+            _toGoAtLine = lapsToGo;
+            return Snapshot(setup, capacity, entry && setup.HasValue, setup, lapsToGo);
+        }
+        // While refuelling: what's on board now (also when there's nothing yet, e.g. connected mid-stint).
+        if (_levelAtLine is not double atLine || now > atLine + 0.05)
+        {
+            _levelAtLine = now;
+            _toGoAtLine = lapsToGo;
+        }
+        _toGoAtLine ??= lapsToGo;
+        return Snapshot(now, capacity, false, _levelAtLine, _toGoAtLine);
     }
 
-    private FuelSnapshot Snapshot(double? level, double? capacity, bool inGarage) =>
+    private FuelSnapshot Snapshot(double? level, double? capacity, bool inGarage, double? lineLevel, double? lapsToGo) =>
         new(level, capacity, _last ?? (_recent.Count > 0 ? _recent.Last() : null), _last5, _last10,
-            _count > 0 ? _total / _count : null, _min, _max, _count, _historicalCount, inGarage);
+            _count > 0 ? _total / _count : null, _min, _max, _count, _historicalCount, inGarage, lineLevel, lapsToGo);
 
     private void Record(double burn)
     {

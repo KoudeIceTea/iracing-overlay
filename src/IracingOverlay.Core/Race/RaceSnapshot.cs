@@ -99,11 +99,7 @@ public sealed record StandingRow(
     TyreCompound Tyre,
     DriverFlags Flags,
     /// <summary>Races only: class places gained (+) or lost (-) since the start (grid = qualifying result).</summary>
-    int? PositionsGained = null,
-    /// <summary>Seconds the most important active flag has been up (DQ > black > meatball > slowdown).</summary>
-    double FlagSeconds = 0,
-    /// <summary>Your own car only: mandatory repair time left while the meatball is out.</summary>
-    double? RepairLeft = null);
+    int? PositionsGained = null);
 
 /// <summary>One class block in the standings (all classes are shown, fastest class first).</summary>
 public sealed record ClassStandings(
@@ -132,11 +128,7 @@ public sealed record RelativeRow(
     bool InPit,
     LapRelation Relation,
     uint ClassColor,
-    DriverFlags Flags = DriverFlags.None,
-    /// <summary>Seconds the most important active flag has been up (DQ > black > meatball > slowdown).</summary>
-    double FlagSeconds = 0,
-    /// <summary>Your own car only: mandatory repair time left while the meatball is out.</summary>
-    double? RepairLeft = null);
+    DriverFlags Flags = DriverFlags.None);
 
 public sealed record RaceSnapshot(
     SessionHeader Header,
@@ -160,4 +152,9 @@ public sealed record RaceOptions(
     int RelativeAhead = 4,
     int RelativeBehind = 4,
     bool StandingsFollowCamera = false,
-    bool RelativeFollowCamera = false);
+    bool RelativeFollowCamera = false,
+    /// <summary>
+    /// Races: standings order, gap and interval worked out live from where the cars are on track, instead of
+    /// iRacing's official positions and times, which it only updates when a car crosses the start/finish line.
+    /// </summary>
+    bool LiveStandings = false);

@@ -37,6 +37,12 @@ public partial class OverlayOptions : UserControl
                 app.Settings.AnimateStandingsChanges = enabled;
                 app.Settings.Save();
             });
+            GapUpdates.SelectedIndex = app.Settings.StandingsLiveUpdates ? 1 : 0;
+            GapUpdates.SelectionChanged += (_, _) =>
+            {
+                app.Settings.StandingsLiveUpdates = GapUpdates.SelectedIndex == 1;
+                app.ApplyRaceOptions();
+            };
             BindToggle(ColumnNames, EditedLayout.ShowColumnNames, enabled =>
             {
                 if (_refreshing) return;

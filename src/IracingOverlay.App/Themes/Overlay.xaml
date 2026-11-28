@@ -193,7 +193,7 @@
                Style="{StaticResource DriverImage}" Width="18" Height="14" />
     </DataTemplate>
     <!-- Penalty badge beside a driver row (standings and relative): flags as icons (black, slowdown = furled
-         black, meatball), then how long the most important one has been up, "DQ", or your own repair time left.
+         black, meatball), plus "DQ" for a disqualified driver.
          The overlay sets which side of the table it hugs (Penalty.Alignment / Penalty.Margin). -->
     <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
     <DataTemplate x:Key="PenaltyBadge">
@@ -209,7 +209,17 @@
                     <Image Width="23" Height="18" Source="{Binding RepairIcon}" RenderOptions.BitmapScalingMode="HighQuality"
                            Visibility="{Binding Meatball, Converter={StaticResource ShowWhenTrue}}" />
                     <TextBlock Text="{Binding PenaltyText}" VerticalAlignment="Center" FontSize="10.5" FontWeight="Bold"
-                               Foreground="#FFF4F5F7" Margin="4,0,1,0" />
+                               Foreground="#FFF4F5F7" Margin="4,0,1,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <Trigger Property="Text" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
             </Border>
         </Grid>

@@ -227,7 +227,8 @@ public partial class App : Application
         OtherClassRows: _settings.StandingsOtherClassRows,
         RelativeAhead: _settings.RelativeCarsAhead, RelativeBehind: _settings.RelativeCarsBehind,
         StandingsFollowCamera: _settings.Standings.FollowSpectatedCar,
-        RelativeFollowCamera: _settings.Relative.FollowSpectatedCar);
+        RelativeFollowCamera: _settings.Relative.FollowSpectatedCar,
+        LiveStandings: _settings.StandingsLiveUpdates);
 
     internal void ApplyRaceOptions()
     {

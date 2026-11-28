@@ -22,7 +22,7 @@ public sealed class RowViewModel : ObservableObject
     private string _penaltyText = "";
     private string _positionChange = "";
     private Brush _positionChangeForeground = Palette.Green;
-    /// <summary>Races: "â–²3" / "â–¼2" class places gained or lost since the start; empty when unchanged or unknown.</summary>
+    /// <summary>Races: "▲3" / "▼2" class places gained or lost since the start, "◆0" when unchanged; empty when unknown.</summary>
     public string PositionChange { get => _positionChange; private set => Set(ref _positionChange, value); }
     public Brush PositionChangeForeground { get => _positionChangeForeground; private set => Set(ref _positionChangeForeground, value); }
     /// <summary>Meatball: mandatory repairs.</summary>
@@ -35,21 +35,8 @@ public sealed class RowViewModel : ObservableObject
     public ImageSource RepairIcon => DriverIcons.RepairFlag.Value;
     public ImageSource BlackFlagIcon => DriverIcons.BlackFlag.Value;
     public ImageSource SlowdownIcon => DriverIcons.SlowdownFlag.Value;
-    /// <summary>"DQ", your repair time left, or how long the most important flag has been up ("8s", "1:05").</summary>
+    /// <summary>"DQ" beside the black flag of a disqualified driver; empty otherwise.</summary>
     public string PenaltyText { get => _penaltyText; private set => Set(ref _penaltyText, value); }
-
-    private static string PenaltyTime(DriverFlags flags, double seconds, double? repairLeft)
-    {
-        if ((flags & DriverFlags.Disqualified) != 0) return "DQ";
-        if (repairLeft is > 0) return FormatSeconds(repairLeft.Value) + " left";
-        return flags == DriverFlags.None ? "" : FormatSeconds(seconds);
-    }
-
-    private static string FormatSeconds(double seconds)
-    {
-        int s = (int)Math.Floor(Math.Max(0, seconds));
-        return s < 60 ? $"{s}s" : $"{s / 60}:{s % 60:00}";
-    }
 
     internal void UpdateMotion(int car, int change)
     {
@@ -102,7 +89,7 @@ public sealed class RowViewModel : ObservableObject
     public bool HasTeam { get => _hasTeam; private set => Set(ref _hasTeam, value); }
     public double RowHeight { get => _rowHeight; private set => Set(ref _rowHeight, value); }
 
-    private void SetFlags(DriverFlags flags, double seconds, double? repairLeft)
+    private void SetFlags(DriverFlags flags)
     {
         if (_flags != flags)
         {
@@ -112,15 +99,17 @@ public sealed class RowViewModel : ObservableObject
             OnPropertyChanged(nameof(BlackFlag));
             OnPropertyChanged(nameof(Slowdown));
         }
-        PenaltyText = PenaltyTime(flags, seconds, repairLeft);
+        PenaltyText = (flags & DriverFlags.Disqualified) != 0 ? "DQ" : "";
     }
 
     public void Update(StandingRow r, NameFormat names, bool showTeam)
     {
-        SetFlags(r.Flags, r.FlagSeconds, r.RepairLeft);
-        PositionChange = r.PositionsGained is int gained && gained != 0
-            ? (gained > 0 ? "â–²" : "â–¼") + Math.Abs(gained).ToString(CultureInfo.InvariantCulture) : "";
-        PositionChangeForeground = r.PositionsGained > 0 ? Palette.Green : Palette.Red;
+        SetFlags(r.Flags);
+        // ▲ gained, ▼ lost, ◆ same place as on the grid (nothing when the start position isn't known).
+        PositionChange = r.PositionsGained is int gained
+            ? (gained > 0 ? "▲" : gained < 0 ? "▼" : "◆") + Math.Abs(gained).ToString(CultureInfo.InvariantCulture)
+            : "";
+        PositionChangeForeground = r.PositionsGained > 0 ? Palette.Green : r.PositionsGained < 0 ? Palette.Red : Palette.TextDim;
         SetTeam(showTeam ? r.TeamName : "");
         SetCommon(r.Position, r.CarNumber, DriverNames.Format(r.Name, names), r.License, r.LicenseColor, r.IRating, r.ClassColor, r.IsFocus, r.InPit, r.Icons);
         Gap = r.Gap;
@@ -159,7 +148,7 @@ public sealed class RowViewModel : ObservableObject
 
     public void Update(RelativeRow r, NameFormat names, bool showTeam)
     {
-        SetFlags(r.Flags, r.FlagSeconds, r.RepairLeft);
+        SetFlags(r.Flags);
         SetTeam(showTeam ? r.TeamName : "");
         SetCommon(r.Position, r.CarNumber, DriverNames.Format(r.Name, names), r.License, r.LicenseColor, r.IRating, r.ClassColor, r.IsFocus, r.InPit, r.Icons);
         Gap = r.Gap;
@@ -188,7 +177,7 @@ public sealed class RowViewModel : ObservableObject
     {
         IsFocus = false;
         InPit = false;
-        SetFlags(DriverFlags.None, 0, null);
+        SetFlags(DriverFlags.None);
         RowBackground = Palette.Transparent;
         RowHeight = height;
         Opacity = 0;

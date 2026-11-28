@@ -28,8 +28,9 @@ public partial class FuelBand : UserControl
         static string Litres(double? value) => value?.ToString("0.0", CultureInfo.InvariantCulture) ?? "—";
         Level.Text = $"{Litres(fuel.Level)} / {Litres(fuel.Capacity)} L";
         Fill.Width = fuel.Level.HasValue && fuel.Capacity > 0 ? 38 * Math.Clamp(fuel.Level.Value / fuel.Capacity.Value, 0, 1) : 0;
-        Range.Text = fuel.Level.HasValue && fuel.Minimum > 0 && fuel.Maximum > 0
-            ? FormattableString.Invariant($"{fuel.Level / fuel.Maximum:0.0}–{fuel.Level / fuel.Minimum:0.0}") : "—";
+        // Laps to empty, like the table: from the fuel on board at the line.
+        Range.Text = fuel.LineLevel.HasValue && fuel.Minimum > 0 && fuel.Maximum > 0
+            ? FormattableString.Invariant($"{fuel.LineLevel / fuel.Maximum:0.00}–{fuel.LineLevel / fuel.Minimum:0.00}") : "—";
         // What the consumption figures are based on: the 10-lap window starts with iRacing's own history for this
         // car and track (fueldata.ini), and every lap you drive this session replaces the oldest history lap.
         string session = $"{fuel.Count} session lap{(fuel.Count == 1 ? "" : "s")}";

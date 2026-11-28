@@ -21,33 +21,35 @@ public static class RaceStateBuilder
         public string TeamName = ""; // team races only
         public bool OnPitRoad;
         public DriverFlags Flags;
-        public double FlagSeconds;
-        public double? RepairLeft;
         public int ClassPosition; // computed (contiguous, used for ordering)
+        public int OfficialPosition; // ClassPosition before the live order (races, "Live" updates) moved cars
         public int StartPosition; // class position on the official grid (0 = unknown)
         public bool Ranked = true; // false = no time yet in practice/qualifying: shown without a position
         public bool InWorld => Surface != TrackSurfaceNotInWorld && Pct >= 0;
         /// <summary>Replay: standings data comes from the live session results, not the replay moment.</summary>
         public bool ResultsOnly;
-        public float ResultTime = -1; // session results "Time" (race time at the last line crossing)
+        public float ResultTime = -1; // session results "Time": time behind the leader at the last line crossing
         public double Progress => ResultsOnly ? LapCompleted : LapCompleted + Math.Max(Pct, 0);
     }
 
     public static RaceSnapshot Build(TelemetryFrame t, SessionData s, RaceOptions o, LapHistory? history = null,
-        FuelHistory? fuelHistory = null, FlagTracker? flags = null, SectorTimer? sectors = null, RadarTracker? radar = null)
+        FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null,
+        TrackMemory? memory = null)
     {
         int sessionNumber = t.GetInt("SessionNum");
         int sessionId = t.GetInt("SessionUniqueID");
         double time = s.IsReplay && t.Has("ReplaySessionTime") ? t.GetDouble("ReplaySessionTime") : t.GetDouble("SessionTime");
         history?.BeginFrame(sessionId, sessionNumber, time);
-        flags?.BeginFrame(sessionId, sessionNumber);
+        memory?.BeginFrame(sessionId, sessionNumber, time);
         var session = s.GetSession(sessionNumber);
         string sessionType = session?.Type ?? "";
         bool isRace = sessionType.Equals("Race", StringComparison.OrdinalIgnoreCase);
         bool raceStarted = isRace && t.GetInt("SessionState") >= SessionStateRacing;
+        // Live order only while racing: from the checkered flag on, iRacing's results are final.
+        bool liveOrder = o.LiveStandings && isRace && !s.IsReplay && t.GetInt("SessionState") == SessionStateRacing;
 
-        var cars = ReadCars(t, s, session, history, flags, time);
-        AssignClassPositions(cars, session, s, isRace);
+        var cars = ReadCars(t, s, session, history, memory, time);
+        AssignClassPositions(cars, session, s, isRace, liveOrder);
 
         int player = t.GetInt("PlayerCarIdx", 0, s.DriverCarIdx);
         int cam = t.GetInt("CamCarIdx", 0, -1);
@@ -79,12 +81,10 @@ public static class RaceStateBuilder
 
         return new RaceSnapshot(header, standings, relative, relativeHeader, sessionId, sessionNumber, focusIdx, time)
         {
-            Fuel = (fuelHistory?.Update(t, s, player, sessionId, sessionNumber, time) ?? new()) with
-            {
-                LapsToGo = isRace && cars.TryGetValue(player, out var own)
+            Fuel = fuelHistory?.Update(t, s, player, sessionId, sessionNumber, time,
+                isRace && cars.TryGetValue(player, out var own)
                     && classes.FirstOrDefault(c => c[0].Driver.ClassId == own.Driver.ClassId) is { } ownClass
-                    ? LapsToGo(t, ownClass[0]) : null,
-            },
+                    ? LapsToGo(t, ownClass[0]) : null) ?? new(),
             Delta = BuildDelta(t, sectors, player, sessionId, sessionNumber, s, cars),
             Radar = radar?.Build(t, s, player, sessionId) ?? new(),
         };
@@ -138,7 +138,7 @@ public static class RaceStateBuilder
     }
 
     private static Dictionary<int, Car> ReadCars(TelemetryFrame t, SessionData s, SessionDefinition? session, LapHistory? history,
-        FlagTracker? flags, double time)
+        TrackMemory? memory, double time)
     {
         var results = session?.Results.ToDictionary(r => r.CarIdx) ?? [];
         // Standings always show live data. iRacing reports car data from the replay whenever a replay is showing:
@@ -191,16 +191,15 @@ public static class RaceStateBuilder
             if (res is { FastestTime: > 0 } && (!(car.BestLap > 0) || res.FastestTime < car.BestLap))
                 car.BestLap = res.FastestTime;
 
+            // Live car data only (replays take laps from the results), and after the lap history, which must
+            // only see laps iRacing actually reported.
+            if (memory != null && !fromResults) Bridge(car, memory, time);
             // Disconnected/towed cars lose their live lap data; fall back to the official results.
             if (!fromResults && !car.InWorld && res != null)
             {
                 car.LapCompleted = Math.Max(car.LapCompleted, res.LapsComplete);
                 if (car.LastLap <= 0) car.LastLap = res.LastTime;
             }
-            car.FlagSeconds = flags?.Observe(i, car.Flags, time) ?? 0;
-            // iRacing only gives the repair time left for your own car.
-            if (i == player && (car.Flags & DriverFlags.Repair) != 0 && t.GetFloat("PitRepairLeft") is > 0 and var repair)
-                car.RepairLeft = repair;
             cars[i] = car;
         }
         return cars;
@@ -213,7 +212,8 @@ public static class RaceStateBuilder
     /// car number), like iRacing's own timing. Ranking them by e.g. iRating put random drivers near the top
     /// in replays, where iRacing only knows positions as of the replay moment.
     /// </summary>
-    private static void AssignClassPositions(Dictionary<int, Car> cars, SessionDefinition? session, SessionData s, bool isRace)
+    private static void AssignClassPositions(Dictionary<int, Car> cars, SessionDefinition? session, SessionData s, bool isRace,
+        bool liveOrder)
     {
         var resultRank = RankByPosition(session?.Results, cars);
         var qualifyRank = RankByPosition(s.QualifyResults, cars);
@@ -226,21 +226,37 @@ public static class RaceStateBuilder
                 : isRace && qualifyRank.TryGetValue(c.Idx, out var q) ? q
                 : 0;
 
-            var ordered = group
+            var ranked = group
                 .Select(c => (Car: c, Pos: Official(c), Timed: c.BestLap > 0))
-                .Select(x => { x.Car.Ranked = x.Pos > 0 || x.Timed || isRace; return x; })
+                .Select(x => { x.Car.Ranked = x.Pos > 0 || x.Timed || isRace; return x; });
+            var ordered = ranked
                 .OrderBy(x => x.Pos > 0 ? 0 : x.Timed ? 1 : 2)
                 .ThenBy(x => x.Pos)
                 .ThenBy(x => x.Timed && x.Pos <= 0 ? x.Car.BestLap : 0)
                 .ThenByDescending(x => isRace ? x.Car.Progress : 0)
                 .ThenBy(x => int.TryParse(x.Car.Driver.CarNumber, out int n) ? n : int.MaxValue)
                 .ThenBy(x => x.Car.Driver.CarNumber, StringComparer.Ordinal)
-                .Select(x => x.Car);
+                .Select(x => x.Car)
+                .ToList();
+            for (int i = 0; i < ordered.Count; i++) ordered[i].OfficialPosition = i + 1;
+            if (liveOrder) ReorderLive(ordered);
 
             foreach (var c in group) c.StartPosition = qualifyRank.TryGetValue(c.Idx, out int start) ? start : 0;
             int pos = 1;
             foreach (var c in ordered) c.ClassPosition = pos++;
         }
+    }
+
+    /// <summary>
+    /// Live order: cars with a live track position swap places by distance covered (laps done + distance into the
+    /// current lap). iRacing leaves a good part of a big field out of its live car data, sometimes for minutes;
+    /// those cars keep their official place (updated at the line), and the live cars are sorted around them.
+    /// </summary>
+    private static void ReorderLive(List<Car> ordered)
+    {
+        var slots = Enumerable.Range(0, ordered.Count).Where(i => ordered[i].InWorld).ToList();
+        var live = slots.Select(i => ordered[i]).OrderByDescending(c => c.Progress).ToList();
+        for (int k = 0; k < slots.Count; k++) ordered[slots[k]] = live[k];
     }
 
     /// <summary>Ranks results within each class by overall Position (YAML ClassPosition is unreliable/0-based).</summary>
@@ -370,8 +386,12 @@ public static class RaceStateBuilder
             string gap, interval;
             if (isRace)
             {
-                gap = c == leader ? "Leader" : raceStarted ? RaceGap(c, leader) : "--";
-                interval = ahead == null ? "" : raceStarted ? RaceGap(c, ahead) : "--";
+                gap = c == leader ? "Leader" : raceStarted ? RaceGap(c, leader, o.LiveStandings) : "--";
+                interval = ahead == null ? "" : !raceStarted ? "--"
+                    // Times at the line only compare cars in their official order: a car the live order moved
+                    // here hasn't crossed the line since, so its line time is from a different moment.
+                    : LiveRace(c, ahead, o.LiveStandings) || ahead.OfficialPosition == c.OfficialPosition - 1
+                        ? RaceGap(c, ahead, o.LiveStandings) : "--";
             }
             else
             {
@@ -411,9 +431,7 @@ public static class RaceStateBuilder
                 Tyre: c.InWorld ? ClassifyTyre(c.TyreIndex, tyreNames) : TyreCompound.Unknown,
                 Flags: c.Flags,
                 // Races only, once started: class places gained (+) or lost (-) since the grid.
-                PositionsGained: raceStarted && c.Ranked && c.StartPosition > 0 ? c.StartPosition - c.ClassPosition : null,
-                FlagSeconds: c.FlagSeconds,
-                RepairLeft: c.RepairLeft));
+                PositionsGained: raceStarted && c.Ranked && c.StartPosition > 0 ? c.StartPosition - c.ClassPosition : null));
         }
 
         var first = classCars[0].Driver;
@@ -440,21 +458,98 @@ public static class RaceStateBuilder
         return ordered.Take(topRows).Concat(ordered.Skip(start).Take(window)).ToList();
     }
 
-    private static string RaceGap(Car car, Car reference)
-    {
-        static bool Unknown(Car c) => !c.InWorld && c.LapCompleted <= 0;
-        if (Unknown(car) || Unknown(reference)) return "--";
+    /// <summary>"Live" updates and both cars have a live track position (iRacing leaves part of a big field out of it).</summary>
+    private static bool LiveRace(Car car, Car reference, bool live) =>
+        live && car.InWorld && reference.InWorld && !car.ResultsOnly && !reference.ResultsOnly;
 
-        int lapsDown = (int)Math.Floor(reference.Progress - car.Progress);
-        if (lapsDown >= 1) return $"+{lapsDown}L";
-        // From the session results: the gap at the line, from the race time each car had when it last crossed it.
-        if (car.ResultsOnly || reference.ResultsOnly)
+    private static string RaceGap(Car car, Car reference, bool live)
+    {
+        if (LiveRace(car, reference, live))
         {
-            float atLine = car.ResultTime - reference.ResultTime;
-            return car.ResultTime > 0 && reference.ResultTime > 0 && atLine > 0 ? "+" + atLine.ToString("0.0", Inv) : "--";
+            int lapsDown = (int)Math.Floor(reference.Progress - car.Progress);
+            if (lapsDown >= 1) return $"+{lapsDown}L";
+            if (LiveGap(car, reference) is float estimate)
+                // After the checkered flag the order is official again, so a car can be ahead on track of the one above it.
+                return FormatGap(estimate);
         }
-        float delta = car.F2Time - reference.F2Time;
-        return delta > 0 ? "+" + delta.ToString("0.0", Inv) : "--";
+
+        // At the line: iRacing's time behind the leader as each car last crossed it (also kept for cars left out
+        // of the live data). The difference is how long before this car the other one crossed the line on the
+        // same lap; a lap or more of that means it was a lap (or more) ahead. Time and laps both come from the
+        // line, so they always agree.
+        float carTime = car.ResultsOnly ? car.ResultTime : car.F2Time;
+        float refTime = reference.ResultsOnly ? reference.ResultTime : reference.F2Time;
+        float delta = carTime - refTime;
+        if (carTime < 0 || refTime < 0 || delta <= 0) return "--";
+        if (NormalLap(reference) is float lap && delta >= lap) return $"+{(int)(delta / lap)}L";
+        return FormatGap(delta);
+    }
+
+    /// <summary>"+12.3" below a minute, "+1:00.0" from there on; negative ("-0.4") for a car that's ahead.</summary>
+    private static string FormatGap(double seconds)
+    {
+        string sign = seconds < 0 ? "-" : "+";
+        double tenths = Math.Round(Math.Abs(seconds), 1);
+        if (tenths < 60) return sign + tenths.ToString("0.0", Inv);
+        int minutes = (int)(tenths / 60);
+        return sign + minutes.ToString(Inv) + ":" + (tenths - minutes * 60).ToString("00.0", Inv);
+    }
+
+    /// <summary>A car's normal racing lap: the last lap unless that was slow (pit stop, incident), else its best.</summary>
+    private static float? NormalLap(Car c) =>
+        c.LastLap > MinPlausibleLap && (c.BestLap <= MinPlausibleLap || c.LastLap <= c.BestLap * 1.1f) ? c.LastLap
+        : c.BestLap > MinPlausibleLap ? c.BestLap
+        : c.Driver.ClassEstLapTime > MinPlausibleLap ? c.Driver.ClassEstLapTime
+        : null;
+
+    /// <summary>
+    /// Seconds since <paramref name="reference"/> was where <paramref name="car"/> is now (both on track,
+    /// less than a lap apart). Uses iRacing's estimated time around the lap (it accounts for slow and fast
+    /// sections), scaled to the reference car's normal pace; track position x lap time when that's missing.
+    /// </summary>
+    private static float? LiveGap(Car car, Car reference)
+    {
+        if (!car.InWorld || !reference.InWorld || car.Pct < 0 || reference.Pct < 0) return null;
+        if (NormalLap(reference) is not float pace) return null;
+        double laps = reference.Progress - car.Progress;
+        float est = car.Driver.ClassEstLapTime;
+        if (est > MinPlausibleLap && car.EstTime > 0 && reference.EstTime > 0
+            && car.Driver.ClassId == reference.Driver.ClassId)
+        {
+            // Whole laps between them (the line lies in between), then the estimated time within the lap.
+            double wholeLaps = Math.Round(laps - (reference.Pct - car.Pct));
+            double seconds = reference.EstTime - car.EstTime + wholeLaps * est;
+            // Right at the line iRacing's estimate can lag the track position (a car just over the line still
+            // reads the end of the lap): trust the track position when the two disagree.
+            if (Math.Abs(seconds - laps * est) <= est / 4) return (float)(seconds * pace / est);
+        }
+        return (float)(laps * pace);
+    }
+
+    /// <summary>Carries a car that iRacing briefly left out of its car data on from where it was last seen.</summary>
+    private static void Bridge(Car car, TrackMemory memory, double time)
+    {
+        if (car.InWorld)
+        {
+            memory.Remember(car.Idx, new TrackMemory.Seen(time, car.Lap, car.LapCompleted, car.Pct, car.EstTime,
+                car.F2Time, car.Surface, car.OnPitRoad, NormalLap(car) ?? 0));
+            return;
+        }
+        if (!memory.TryRecall(car.Idx, time, out var seen)) return;
+        // Moved on at its own pace (in the pit lane: assume it's stopped, the safe guess for the order).
+        double moved = seen.OnPitRoad || seen.Pace <= 0 ? 0 : (time - seen.Time) / seen.Pace;
+        double pct = seen.Pct + moved;
+        int lapsOn = (int)Math.Floor(pct);
+        car.Pct = (float)(pct - lapsOn);
+        car.Lap = seen.Lap + lapsOn;
+        car.LapCompleted = seen.LapCompleted + lapsOn;
+        car.Surface = seen.Surface;
+        car.OnPitRoad = seen.OnPitRoad;
+        car.F2Time = seen.F2Time;
+        float est = car.Driver.ClassEstLapTime;
+        car.EstTime = seen.EstTime > 0 && est > MinPlausibleLap
+            ? (float)((seen.EstTime + moved * est) % est)
+            : seen.EstTime;
     }
 
     private static string LapDelta(float time, float reference) =>
@@ -563,9 +658,7 @@ public static class RaceStateBuilder
             InPit: car.OnPitRoad || !car.InWorld,
             Relation: relation,
             ClassColor: d.ClassColor,
-            Flags: car.Flags,
-            FlagSeconds: car.FlagSeconds,
-            RepairLeft: car.RepairLeft);
+            Flags: car.Flags);
     }
 
     private static float Wrap(float delta, float lapTime)
