@@ -49,7 +49,6 @@ public sealed class TelemetryService : IDisposable
         FuelHistory? fuelHistory = null;
         SectorTimer? sectorTimer = null;
         RadarTracker? radarTracker = null;
-        TrackMemory? trackMemory = null;
         var staleTimer = Stopwatch.StartNew();
 
         while (!_stop)
@@ -63,7 +62,6 @@ public sealed class TelemetryService : IDisposable
                 fuelHistory = null;
                 sectorTimer = null;
                 radarTracker = null;
-                trackMemory = null;
                 Thread.Sleep(1000);
                 continue;
             }
@@ -85,8 +83,7 @@ public sealed class TelemetryService : IDisposable
                     {
                         var snapshot = RaceStateBuilder.Build(frame, _session, Options,
                             lapHistory ??= new LapHistory(), fuelHistory ??= new FuelHistory(),
-                            sectorTimer ??= new SectorTimer(), radarTracker ??= new RadarTracker(),
-                            trackMemory ??= new TrackMemory());
+                            sectorTimer ??= new SectorTimer(), radarTracker ??= new RadarTracker());
 
                         SetConnected(true);
                         SnapshotUpdated?.Invoke(snapshot);

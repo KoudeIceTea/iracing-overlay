@@ -33,14 +33,12 @@ public static class RaceStateBuilder
     }
 
     public static RaceSnapshot Build(TelemetryFrame t, SessionData s, RaceOptions o, LapHistory? history = null,
-        FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null,
-        TrackMemory? memory = null)
+        FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null)
     {
         int sessionNumber = t.GetInt("SessionNum");
         int sessionId = t.GetInt("SessionUniqueID");
         double time = s.IsReplay && t.Has("ReplaySessionTime") ? t.GetDouble("ReplaySessionTime") : t.GetDouble("SessionTime");
         history?.BeginFrame(sessionId, sessionNumber, time);
-        memory?.BeginFrame(sessionId, sessionNumber, time);
         var session = s.GetSession(sessionNumber);
         string sessionType = session?.Type ?? "";
         bool isRace = sessionType.Equals("Race", StringComparison.OrdinalIgnoreCase);
@@ -48,7 +46,7 @@ public static class RaceStateBuilder
         // Live order only while racing: from the checkered flag on, iRacing's results are final.
         bool liveOrder = o.LiveStandings && isRace && !s.IsReplay && t.GetInt("SessionState") == SessionStateRacing;
 
-        var cars = ReadCars(t, s, session, history, memory, time);
+        var cars = ReadCars(t, s, session, history);
         AssignClassPositions(cars, session, s, isRace, liveOrder);
 
         int player = t.GetInt("PlayerCarIdx", 0, s.DriverCarIdx);
@@ -137,8 +135,7 @@ public static class RaceStateBuilder
         return est > MinPlausibleLap ? 1000 + est : 100000 + classCars[0].Driver.ClassId;
     }
 
-    private static Dictionary<int, Car> ReadCars(TelemetryFrame t, SessionData s, SessionDefinition? session, LapHistory? history,
-        TrackMemory? memory, double time)
+    private static Dictionary<int, Car> ReadCars(TelemetryFrame t, SessionData s, SessionDefinition? session, LapHistory? history)
     {
         var results = session?.Results.ToDictionary(r => r.CarIdx) ?? [];
         // Standings always show live data. iRacing reports car data from the replay whenever a replay is showing:
@@ -184,16 +181,13 @@ public static class RaceStateBuilder
                 car.LapCompleted = res?.LapsComplete ?? 0;
                 car.LastLap = res?.LastTime ?? -1;
                 car.BestLap = res?.FastestTime ?? -1;
-                car.ResultTime = res?.Time ?? -1;
             }
+            car.ResultTime = res?.Time ?? -1;
             car.AverageLap = history?.Observe(d, car.LapCompleted, car.LastLap,
                 fromResults ? res?.FastestLap ?? -1 : t.GetInt("CarIdxBestLapNum", i, -1), car.BestLap, res) ?? 0;
             if (res is { FastestTime: > 0 } && (!(car.BestLap > 0) || res.FastestTime < car.BestLap))
                 car.BestLap = res.FastestTime;
 
-            // Live car data only (replays take laps from the results), and after the lap history, which must
-            // only see laps iRacing actually reported.
-            if (memory != null && !fromResults) Bridge(car, memory, time);
             // Disconnected/towed cars lose their live lap data; fall back to the official results.
             if (!fromResults && !car.InWorld && res != null)
             {
@@ -477,13 +471,23 @@ public static class RaceStateBuilder
         // of the live data). The difference is how long before this car the other one crossed the line on the
         // same lap; a lap or more of that means it was a lap (or more) ahead. Time and laps both come from the
         // line, so they always agree.
-        float carTime = car.ResultsOnly ? car.ResultTime : car.F2Time;
-        float refTime = reference.ResultsOnly ? reference.ResultTime : reference.F2Time;
+        float carTime = LineTime(car), refTime = LineTime(reference);
         float delta = carTime - refTime;
         if (carTime < 0 || refTime < 0 || delta <= 0) return "--";
         if (NormalLap(reference) is float lap && delta >= lap) return $"+{(int)(delta / lap)}L";
         return FormatGap(delta);
     }
+
+    /// <summary>
+    /// Time behind the leader at the car's last line crossing; -1 = unknown. iRacing regularly leaves a car out of its
+    /// live data for a moment and reports 0 then, as if it were leading. The session results hold the same time.
+    /// </summary>
+    private static float LineTime(Car c) =>
+        c.ResultsOnly ? c.ResultTime
+        : c.F2Time > 0 ? c.F2Time
+        : c.OverallPos == 1 ? 0
+        : c.ResultTime > 0 ? c.ResultTime
+        : -1;
 
     /// <summary>"+12.3" below a minute, "+1:00.0" from there on; negative ("-0.4") for a car that's ahead.</summary>
     private static string FormatGap(double seconds)
@@ -524,32 +528,6 @@ public static class RaceStateBuilder
             if (Math.Abs(seconds - laps * est) <= est / 4) return (float)(seconds * pace / est);
         }
         return (float)(laps * pace);
-    }
-
-    /// <summary>Carries a car that iRacing briefly left out of its car data on from where it was last seen.</summary>
-    private static void Bridge(Car car, TrackMemory memory, double time)
-    {
-        if (car.InWorld)
-        {
-            memory.Remember(car.Idx, new TrackMemory.Seen(time, car.Lap, car.LapCompleted, car.Pct, car.EstTime,
-                car.F2Time, car.Surface, car.OnPitRoad, NormalLap(car) ?? 0));
-            return;
-        }
-        if (!memory.TryRecall(car.Idx, time, out var seen)) return;
-        // Moved on at its own pace (in the pit lane: assume it's stopped, the safe guess for the order).
-        double moved = seen.OnPitRoad || seen.Pace <= 0 ? 0 : (time - seen.Time) / seen.Pace;
-        double pct = seen.Pct + moved;
-        int lapsOn = (int)Math.Floor(pct);
-        car.Pct = (float)(pct - lapsOn);
-        car.Lap = seen.Lap + lapsOn;
-        car.LapCompleted = seen.LapCompleted + lapsOn;
-        car.Surface = seen.Surface;
-        car.OnPitRoad = seen.OnPitRoad;
-        car.F2Time = seen.F2Time;
-        float est = car.Driver.ClassEstLapTime;
-        car.EstTime = seen.EstTime > 0 && est > MinPlausibleLap
-            ? (float)((seen.EstTime + moved * est) % est)
-            : seen.EstTime;
     }
 
     private static string LapDelta(float time, float reference) =>
