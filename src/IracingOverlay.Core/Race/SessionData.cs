@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using IracingOverlay.Core.Sdk;
 
 namespace IracingOverlay.Core.Race;
@@ -96,7 +97,7 @@ public sealed class SessionData
                 TeamName: d["TeamName"].Str(),
                 CarNumber: d["CarNumber"].Str(),
                 ClassId: d["CarClassID"].Int(),
-                ClassShortName: d["CarClassShortName"].Str(d["CarScreenNameShort"].Str()),
+                ClassShortName: d["CarClassShortName"].Str(),
                 ClassColor: d["CarClassColor"].Hex(0xFFFFFF),
                 ClassEstLapTime: d["CarClassEstLapTime"].Float(),
                 IRating: d["IRating"].Int(),
@@ -108,6 +109,13 @@ public sealed class SessionData
                 Icons: new DriverIconInfo(d["CarPath"].Str(), d["CarScreenName"].Str(d["CarScreenNameShort"].Str()),
                     d["FlairName"].Str()),
                 UserId: d["UserID"].Int());
+        }
+        // Offline (test sessions, AI) iRacing leaves the class names empty.
+        foreach (var unnamed in drivers.Values.Where(d => d.ClassShortName.Length == 0 && !d.IsPaceCar && !d.IsSpectator)
+            .GroupBy(d => d.ClassId).ToList())
+        {
+            string name = CommonName(unnamed.Select(d => d.CarName).Distinct().ToList());
+            foreach (var d in unnamed) drivers[d.CarIdx] = d with { ClassShortName = name };
         }
 
         var sessions = root["SessionInfo"]["Sessions"].Items
@@ -147,6 +155,19 @@ public sealed class SessionData
                 .Select(t => t["TireCompoundType"].Str())
                 .ToList(),
         };
+    }
+
+    /// <summary>
+    /// What the car models of a class are called together: the words all their names share ("GT4" for "BMW M4 GT4" and
+    /// "Ford Mustang GT4"), or simply the car's name when there's only one model.
+    /// </summary>
+    private static string CommonName(List<string> cars)
+    {
+        if (cars.Count == 1) return cars[0];
+        static IEnumerable<string> Words(string name) => Regex.Matches(name, @"[\p{L}\p{N}]+").Select(word => word.Value);
+        string shared = string.Join(' ', Words(cars[0])
+            .Where(word => cars.All(car => Words(car).Contains(word, StringComparer.OrdinalIgnoreCase))));
+        return shared.Length > 1 ? shared : "Mixed class";
     }
 
     private static string ToFuelDataTrackKey(string trackName) =>

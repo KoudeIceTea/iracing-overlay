@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -21,7 +20,7 @@ internal static class DriverIcons
         ("Aston Martin", 11), ("Volkswagen", 12), ("Honda", 13), ("Toyota", 15),
         ("Pontiac", 16), ("Mazda", 17), ("Lucas Oil", 18), ("Renault", 19), ("Subaru", 20),
         ("Holden", 21), ("Lotus", 22), ("Cadillac", 23), ("Kia", 24), ("Lexus", 25),
-        ("Nissan", 26), ("RUF", 29), ("Radical", 31), ("Hyundai", 33), ("Acura", 35),
+        ("Nissan", 26), ("RUF", 29), ("Radical", 31), ("Hyundai", 33), ("Ligier", 34), ("Acura", 35),
         ("Buick", 36),
     ];
 
@@ -106,9 +105,6 @@ internal static class DriverIcons
             var entry = atlas.Entries[i];
             var image = Crop(sheet, i, atlas.Columns, atlas.Width, atlas.Height);
             flags[entry.Name] = flags[entry.Code] = image;
-            // Some flair labels contain UTF-8 bytes inside the SDK's Latin-1 session text.
-            if (!entry.Name.All(char.IsAscii))
-                flags[Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(entry.Name))] = image;
         }
 
         // SDK flair labels also include sporting regions and English names outside CLDR.

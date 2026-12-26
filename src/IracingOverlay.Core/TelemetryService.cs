@@ -49,6 +49,8 @@ public sealed class TelemetryService : IDisposable
         FuelHistory? fuelHistory = null;
         SectorTimer? sectorTimer = null;
         RadarTracker? radarTracker = null;
+        // Kept when the sim closes: what was learned about a track also holds in the next event there.
+        var referenceLaps = new ReferenceLaps();
         var staleTimer = Stopwatch.StartNew();
 
         while (!_stop)
@@ -83,7 +85,8 @@ public sealed class TelemetryService : IDisposable
                     {
                         var snapshot = RaceStateBuilder.Build(frame, _session, Options,
                             lapHistory ??= new LapHistory(), fuelHistory ??= new FuelHistory(),
-                            sectorTimer ??= new SectorTimer(), radarTracker ??= new RadarTracker());
+                            sectorTimer ??= new SectorTimer(), radarTracker ??= new RadarTracker(),
+                            referenceLaps);
 
                         SetConnected(true);
                         SnapshotUpdated?.Invoke(snapshot);

@@ -18,6 +18,7 @@ public static class RaceStateBuilder
         public int Idx => Driver.CarIdx;
         public int Lap, LapCompleted, TelemetryClassPos, OverallPos, Surface, TyreIndex;
         public float Pct, EstTime, F2Time, LastLap, BestLap, AverageLap;
+        public double[]? Estimate; // iRacing's estimate around the lap for this car model (see ReferenceLaps)
         public string TeamName = ""; // team races only
         public bool OnPitRoad;
         public DriverFlags Flags;
@@ -33,7 +34,8 @@ public static class RaceStateBuilder
     }
 
     public static RaceSnapshot Build(TelemetryFrame t, SessionData s, RaceOptions o, LapHistory? history = null,
-        FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null)
+        FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null,
+        ReferenceLaps? referenceLaps = null)
     {
         int sessionNumber = t.GetInt("SessionNum");
         int sessionId = t.GetInt("SessionUniqueID");
@@ -68,12 +70,19 @@ public static class RaceStateBuilder
             .ToList();
         var focusClassCars = classes.FirstOrDefault(c => c[0].Driver.ClassId == focusClass) ?? [];
 
+        referenceLaps?.Update(t, s, sessionId, sessionNumber);
+        foreach (var car in cars.Values) car.Estimate = referenceLaps?.EstimateFor(car.Driver);
+        GapLap LapOf(Car car) => GapLapFor(car, cars.Values, referenceLaps);
+
         var header = BuildHeader(t, s, sessionType, isRace, focus, focusClassCars, cars.Count, classes.Count > 1);
         var standings = classes
-            .Select(c => BuildClass(c, focusIdx, c[0].Driver.ClassId == focusClass, isRace, raceStarted, s.TyreCompounds, o))
+            .Select(c => BuildClass(c, focusIdx, c[0].Driver.ClassId == focusClass, isRace, raceStarted, s.TyreCompounds, o,
+                // Live gaps in your own class match the relative's; another class is timed on a lap of its own.
+                liveOrder ? LapOf(relativeFocus != null && c.Contains(relativeFocus) ? relativeFocus : c[0]) : null))
             .ToList();
         // Always includes ourselves, also from the garage (then timed from the start/finish line).
-        var relative = relativeFocus == null ? [] : BuildRelative(cars.Values, relativeFocus, raceStarted && relativeFocus.InWorld, o);
+        var relative = relativeFocus == null ? []
+            : BuildRelative(cars.Values, relativeFocus, raceStarted && relativeFocus.InWorld, o, LapOf(relativeFocus));
         var relativeHeader = relativeFocus == focus ? header : BuildHeader(t, s, sessionType, isRace, relativeFocus,
             classes.FirstOrDefault(c => c[0].Driver.ClassId == relativeFocus?.Driver.ClassId) ?? [], cars.Count, classes.Count > 1);
 
@@ -363,8 +372,9 @@ public static class RaceStateBuilder
         : c.Driver.ClassEstLapTime > MinPlausibleLap ? c.Driver.ClassEstLapTime
         : null;
 
+    /// <param name="liveLap">The lap to read live gaps off; null = gaps as of each car's last line crossing.</param>
     private static ClassStandings BuildClass(List<Car> classCars, int focusIdx, bool isFocusClass, bool isRace, bool raceStarted,
-        IReadOnlyList<string> tyreNames, RaceOptions o)
+        IReadOnlyList<string> tyreNames, RaceOptions o, GapLap? liveLap)
     {
         float fastest = classCars.Where(c => c.BestLap > 0).Select(c => c.BestLap).DefaultIfEmpty(0).Min();
         var visible = isFocusClass
@@ -380,12 +390,12 @@ public static class RaceStateBuilder
             string gap, interval;
             if (isRace)
             {
-                gap = c == leader ? "Leader" : raceStarted ? RaceGap(c, leader, o.LiveStandings) : "--";
+                gap = c == leader ? "Leader" : raceStarted ? RaceGap(c, leader, liveLap) : "--";
                 interval = ahead == null ? "" : !raceStarted ? "--"
                     // Times at the line only compare cars in their official order: a car the live order moved
                     // here hasn't crossed the line since, so its line time is from a different moment.
-                    : LiveRace(c, ahead, o.LiveStandings) || ahead.OfficialPosition == c.OfficialPosition - 1
-                        ? RaceGap(c, ahead, o.LiveStandings) : "--";
+                    : (liveLap != null && BothLive(c, ahead)) || ahead.OfficialPosition == c.OfficialPosition - 1
+                        ? RaceGap(c, ahead, liveLap) : "--";
             }
             else
             {
@@ -431,7 +441,7 @@ public static class RaceStateBuilder
         var first = classCars[0].Driver;
         return new ClassStandings(
             ClassId: first.ClassId,
-            ClassName: string.IsNullOrEmpty(first.ClassShortName) ? first.CarName : first.ClassShortName,
+            ClassName: first.ClassShortName,
             ClassColor: first.ClassColor,
             CarCount: classCars.Count,
             StrengthOfField: StrengthOfField(classCars.Select(c => c.Driver.IRating)),
@@ -452,19 +462,16 @@ public static class RaceStateBuilder
         return ordered.Take(topRows).Concat(ordered.Skip(start).Take(window)).ToList();
     }
 
-    /// <summary>"Live" updates and both cars have a live track position (iRacing leaves part of a big field out of it).</summary>
-    private static bool LiveRace(Car car, Car reference, bool live) =>
-        live && car.InWorld && reference.InWorld && !car.ResultsOnly && !reference.ResultsOnly;
+    /// <summary>Both cars have a live track position (iRacing leaves part of a big field out of its live data).</summary>
+    private static bool BothLive(Car car, Car reference) =>
+        car.InWorld && reference.InWorld && !car.ResultsOnly && !reference.ResultsOnly;
 
-    private static string RaceGap(Car car, Car reference, bool live)
+    private static string RaceGap(Car car, Car reference, GapLap? liveLap)
     {
-        if (LiveRace(car, reference, live))
+        if (liveLap is { } gapLap && BothLive(car, reference))
         {
             int lapsDown = (int)Math.Floor(reference.Progress - car.Progress);
-            if (lapsDown >= 1) return $"+{lapsDown}L";
-            if (LiveGap(car, reference) is float estimate)
-                // After the checkered flag the order is official again, so a car can be ahead on track of the one above it.
-                return FormatGap(estimate);
+            return lapsDown >= 1 ? $"+{lapsDown}L" : FormatGap(LiveGap(car, reference, gapLap));
         }
 
         // At the line: iRacing's time behind the leader as each car last crossed it (also kept for cars left out
@@ -489,14 +496,13 @@ public static class RaceStateBuilder
         : c.ResultTime > 0 ? c.ResultTime
         : -1;
 
-    /// <summary>"+12.3" below a minute, "+1:00.0" from there on; negative ("-0.4") for a car that's ahead.</summary>
+    /// <summary>"+12.3" below a minute, "+1:00.0" from there on.</summary>
     private static string FormatGap(double seconds)
     {
-        string sign = seconds < 0 ? "-" : "+";
-        double tenths = Math.Round(Math.Abs(seconds), 1);
-        if (tenths < 60) return sign + tenths.ToString("0.0", Inv);
+        double tenths = Math.Round(seconds, 1);
+        if (tenths < 60) return "+" + tenths.ToString("0.0", Inv);
         int minutes = (int)(tenths / 60);
-        return sign + minutes.ToString(Inv) + ":" + (tenths - minutes * 60).ToString("00.0", Inv);
+        return "+" + minutes.ToString(Inv) + ":" + (tenths - minutes * 60).ToString("00.0", Inv);
     }
 
     /// <summary>A car's normal racing lap: the last lap unless that was slow (pit stop, incident), else its best.</summary>
@@ -507,27 +513,15 @@ public static class RaceStateBuilder
         : null;
 
     /// <summary>
-    /// Seconds since <paramref name="reference"/> was where <paramref name="car"/> is now (both on track,
-    /// less than a lap apart). Uses iRacing's estimated time around the lap (it accounts for slow and fast
-    /// sections), scaled to the reference car's normal pace; track position x lap time when that's missing.
+    /// Seconds from <paramref name="car"/> to <paramref name="reference"/> ahead of it (both on track, less than a lap
+    /// apart), worked out exactly like the relative's gaps.
     /// </summary>
-    private static float? LiveGap(Car car, Car reference)
+    private static double LiveGap(Car car, Car reference, GapLap lap)
     {
-        if (!car.InWorld || !reference.InWorld || car.Pct < 0 || reference.Pct < 0) return null;
-        if (NormalLap(reference) is not float pace) return null;
-        double laps = reference.Progress - car.Progress;
-        float est = car.Driver.ClassEstLapTime;
-        if (est > MinPlausibleLap && car.EstTime > 0 && reference.EstTime > 0
-            && car.Driver.ClassId == reference.Driver.ClassId)
-        {
-            // Whole laps between them (the line lies in between), then the estimated time within the lap.
-            double wholeLaps = Math.Round(laps - (reference.Pct - car.Pct));
-            double seconds = reference.EstTime - car.EstTime + wholeLaps * est;
-            // Right at the line iRacing's estimate can lag the track position (a car just over the line still
-            // reads the end of the lap): trust the track position when the two disagree.
-            if (Math.Abs(seconds - laps * est) <= est / 4) return (float)(seconds * pace / est);
-        }
-        return (float)(laps * pace);
+        // The relative looks half a lap either way; here the car ahead can be up to a whole lap ahead.
+        double share = LapShareBetween(reference, car, lap);
+        share += Math.Round(reference.Progress - car.Progress - share);
+        return Math.Min(share, 1) * lap.Time;
     }
 
     private static string LapDelta(float time, float reference) =>
@@ -567,36 +561,39 @@ public static class RaceStateBuilder
         return result;
     }
 
-    private static List<RelativeRow> BuildRelative(IEnumerable<Car> all, Car focus, bool showLapRelation, RaceOptions o)
+    /// <summary>
+    /// The one lap that turns track positions into seconds: how long it takes and how that time is spread around the
+    /// track, by clean laps that were driven and by iRacing's estimate (see <see cref="ReferenceLaps"/>).
+    /// </summary>
+    private readonly record struct GapLap(double Time, double[]? Driven, double[]? Estimate);
+
+    /// <summary>
+    /// The lap iRacing's own relative counts with is a realistic one, slower than the lap time it publishes for the
+    /// car. Measured against the in-game relative: 4%, on a dry and on a wet track.
+    /// </summary>
+    private const double GapLapFactor = 1.04;
+
+    private static GapLap GapLapFor(Car car, IEnumerable<Car> all, ReferenceLaps? referenceLaps)
     {
-        // Reference lap time for the focus car, used to convert track % to seconds and to wrap
-        // gaps around the S/F line. iRacing reports CarClassEstLapTime = 1.0 in replays, so sanity-check it.
-        float lapTime = focus.Driver.ClassEstLapTime > MinPlausibleLap ? focus.Driver.ClassEstLapTime
-            : focus.BestLap > MinPlausibleLap ? focus.BestLap
-            : focus.LastLap > MinPlausibleLap ? focus.LastLap
-            : all.Where(c => c.Driver.ClassId == focus.Driver.ClassId && c.BestLap > MinPlausibleLap)
+        // iRacing reports CarClassEstLapTime = 1.0 in replays, so sanity-check it and use a lap that was really
+        // driven instead.
+        double time = car.Driver.ClassEstLapTime > MinPlausibleLap ? car.Driver.ClassEstLapTime * GapLapFactor
+            : car.BestLap > MinPlausibleLap ? car.BestLap
+            : car.LastLap > MinPlausibleLap ? car.LastLap
+            : all.Where(c => c.Driver.ClassId == car.Driver.ClassId && c.BestLap > MinPlausibleLap)
                  .Select(c => c.BestLap).DefaultIfEmpty(120f).Min();
+        return new GapLap(time, referenceLaps?.DrivenBy(car.Driver), car.Estimate);
+    }
 
-        // Out of the car (garage) we have no track position; time everyone from the start/finish
-        // line instead, so cars on track still show up with sensible gaps and we sit at 0.0.
-        bool onTrack = focus.InWorld;
-        float refPct = onTrack ? focus.Pct : 0f;
-        float refEst = onTrack ? focus.EstTime : 0f;
-
-        // CarIdxEstTime is the best source (accounts for slow/fast track sections) but iRacing leaves it
-        // at 0 in some modes (e.g. replays/spectating). Fall back to track-position % x lap time.
-        bool useEstTime = onTrack ? focus.EstTime > 0 : all.Any(c => c.InWorld && c.EstTime > 0);
-
-        var entries = new List<(Car Car, float Gap)>();
+    /// <param name="lap">The same lap for every car, whatever its class, like the in-game relative.</param>
+    private static List<RelativeRow> BuildRelative(IEnumerable<Car> all, Car focus, bool showLapRelation, RaceOptions o, GapLap lap)
+    {
+        var entries = new List<(Car Car, double Gap)>();
         foreach (var c in all)
         {
             // Only cars actually on track / in the car; we ourselves are always added below.
             if (c == focus || !c.InWorld) continue;
-            // Each class has its own estimate at the same piece of track. Compare percentages
-            // across classes so a nearby faster car stays on the correct side of the focus car.
-            float gap = useEstTime && c.EstTime > 0 && c.Driver.ClassId == focus.Driver.ClassId ? Wrap(c.EstTime - refEst, lapTime)
-                : Wrap((c.Pct - refPct) * lapTime, lapTime);
-            entries.Add((c, gap));
+            entries.Add((c, LapShareBetween(c, focus, lap) * lap.Time));
         }
 
         // Positive gap = car is ahead of us on track.
@@ -604,16 +601,52 @@ public static class RaceStateBuilder
         var behind = entries.Where(e => e.Gap < 0).OrderByDescending(e => e.Gap).Take(o.RelativeBehind);
 
         return ahead
-            .Append((Car: focus, Gap: 0f))
+            .Append((Car: focus, Gap: 0))
             .Concat(behind)
             .Select(e => ToRelativeRow(
                 e.Car,
-                e.Gap,
-                // Cars ahead shown negative (we're behind them), cars behind positive.
-                e.Car == focus ? "0.0" : (e.Gap >= 0 ? "-" : "+") + Math.Abs(e.Gap).ToString("0.0", Inv),
+                (float)e.Gap,
+                // Like the in-game relative: cars ahead positive, cars behind negative.
+                e.Car == focus ? "0.0" : (e.Gap >= 0 ? "" : "-") + Math.Round(Math.Abs(e.Gap), 1).ToString("0.0", Inv),
                 showLapRelation ? LapRelationTo(e.Car, focus) : LapRelation.SameLap,
                 isFocus: e.Car == focus))
             .ToList();
+    }
+
+    /// <summary>
+    /// The time between a car and the focus car on track as a share of a lap: 0 to 0.5 = ahead, down to -0.5 = behind.
+    /// Works like the in-game relative: both positions are read off the same lap, so it depends only on where the two
+    /// cars are, never on what they drive or how fast they're going.
+    /// </summary>
+    private static double LapShareBetween(Car car, Car focus, GapLap lap)
+    {
+        // Out of the car (garage) we have no track position; time everyone from the start/finish
+        // line instead, so cars on track still show up with sensible gaps and we sit at 0.0.
+        float focusPct = focus.InWorld ? focus.Pct : 0;
+        static double Wrap(double laps) => laps - Math.Round(laps);
+        double? Between(double[]? curve)
+        {
+            if (curve == null) return null;
+            double share = Wrap(ReferenceLaps.ShareAt(curve, car.Pct) - ReferenceLaps.ShareAt(curve, focusPct));
+            return double.IsNaN(share) ? null : share;
+        }
+
+        // Halfway between a lap that was driven and iRacing's estimate comes closest to the in-game relative.
+        // (Half a lap away one can say ahead and the other behind; Wrap(e - d) makes them the same side first.)
+        // The estimate runs on this table's car model, or on either car's own until that model has been seen there.
+        double? driven = Between(lap.Driven);
+        double? estimated = Between(lap.Estimate) ?? Between(car.Estimate) ?? Between(focus.Estimate);
+        if (driven is double d) return estimated is double e ? Wrap(d + Wrap(e - d) / 2) : d;
+        if (estimated is double known) return known;
+
+        // Just started: compare how far each car is on its own model's curve. Side by side, two models can disagree
+        // on who's in front; the track position decides.
+        double distance = Wrap(car.Pct - focusPct);
+        float focusEst = focus.InWorld ? focus.EstTime : 0;
+        if (!(car.EstTime > 0 && (focusEst > 0 || !focus.InWorld)
+            && car.Driver.ClassEstLapTime > MinPlausibleLap && focus.Driver.ClassEstLapTime > MinPlausibleLap)) return distance;
+        double own = Wrap(car.EstTime / car.Driver.ClassEstLapTime - focusEst / focus.Driver.ClassEstLapTime);
+        return Math.Abs(distance) < 0.25 && own >= 0 != distance >= 0 ? distance : own;
     }
 
     private static RelativeRow ToRelativeRow(Car car, float gapSeconds, string gap, LapRelation relation, bool isFocus)
@@ -637,14 +670,6 @@ public static class RaceStateBuilder
             Relation: relation,
             ClassColor: d.ClassColor,
             Flags: car.Flags);
-    }
-
-    private static float Wrap(float delta, float lapTime)
-    {
-        float half = lapTime / 2;
-        while (delta > half) delta -= lapTime;
-        while (delta < -half) delta += lapTime;
-        return delta;
     }
 
     private static LapRelation LapRelationTo(Car car, Car focus)

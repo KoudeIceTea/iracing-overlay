@@ -21,7 +21,7 @@ public sealed record VarHeader(string Name, VarType Type, int Offset, int Count,
 /// Layout (irsdk_defines.h):
 ///   irsdk_header   at offset 0   (48 bytes + 4 x irsdk_varBuf of 16 bytes)
 ///   var headers    at header.varHeaderOffset (144 bytes each)
-///   session info   at header.sessionInfoOffset (YAML, Latin-1)
+///   session info   at header.sessionInfoOffset (YAML, UTF-8)
 ///   telemetry      rotating buffers at varBuf[i].bufOffset, each header.bufLen bytes
 /// </summary>
 public sealed class IRacingSdk : IDisposable
@@ -40,8 +40,6 @@ public sealed class IRacingSdk : IDisposable
     private const int HdrVarBuf = 48;
     private const int VarBufSize = 16;
     private const int VarHeaderSize = 144;
-
-    private static readonly Encoding Latin1 = Encoding.Latin1;
 
     private MemoryMappedFile? _mmf;
     private MemoryMappedViewAccessor? _view;
@@ -140,7 +138,7 @@ public sealed class IRacingSdk : IDisposable
         _lastSessionInfoUpdate = update;
 
         int end = Array.IndexOf(bytes, (byte)0);
-        return Latin1.GetString(bytes, 0, end < 0 ? len : end);
+        return Encoding.UTF8.GetString(bytes, 0, end < 0 ? len : end);
     }
 
     private void LoadVarHeaders(MemoryMappedViewAccessor view, int numVars)
@@ -167,6 +165,6 @@ public sealed class IRacingSdk : IDisposable
     private static string ReadCString(byte[] raw, int offset, int maxLen)
     {
         int end = Array.IndexOf(raw, (byte)0, offset, maxLen);
-        return Latin1.GetString(raw, offset, (end < 0 ? offset + maxLen : end) - offset);
+        return Encoding.Latin1.GetString(raw, offset, (end < 0 ? offset + maxLen : end) - offset);
     }
 }
