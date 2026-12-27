@@ -378,7 +378,7 @@ public static class RaceStateBuilder
     {
         float fastest = classCars.Where(c => c.BestLap > 0).Select(c => c.BestLap).DefaultIfEmpty(0).Min();
         var visible = isFocusClass
-            ? SelectVisible(classCars, focusIdx, o.FocusClassRows, o.TopRows)
+            ? SelectVisible(classCars, focusIdx, isRace, o.FocusClassRows, o.TopRows)
             : classCars.Take(o.OtherClassRows).ToList();
         var iRatingChanges = isRace ? EstimateIRatingChanges(classCars) : null;
         var leader = classCars[0];
@@ -450,12 +450,17 @@ public static class RaceStateBuilder
     }
 
     /// <summary>Leaders on top, then a window around the focus car when the class is too large.</summary>
-    private static List<Car> SelectVisible(List<Car> ordered, int focusIdx, int maxRows, int topRows)
+    private static List<Car> SelectVisible(List<Car> ordered, int focusIdx, bool isRace, int maxRows, int topRows)
     {
         if (ordered.Count <= maxRows) return ordered;
 
         int focusPos = ordered.FindIndex(c => c.Idx == focusIdx);
         if (focusPos < 0 || focusPos < maxRows - 1) return ordered.Take(maxRows).ToList();
+
+        // Until the focus car has a time in practice or qualifying, the cars around it don't have one either. The cars
+        // that do go first then; once they fill the table, it's simply the top of the class.
+        if (!isRace && ordered[focusPos].BestLap <= 0)
+            topRows = Math.Min(maxRows, Math.Max(topRows, ordered.FindLastIndex(c => c.BestLap > 0) + 1));
 
         int window = maxRows - topRows;
         int start = Math.Clamp(focusPos - window / 2, topRows, ordered.Count - window);
