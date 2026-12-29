@@ -23,13 +23,13 @@ public enum LiveTimingState
 /// <param name="TeamSession">Packets go out by themselves; otherwise only a test, with the button.</param>
 /// <param name="Trying">The button was pressed and there's no answer yet.</param>
 /// <param name="NextTry">After a refusal or failure in a team session.</param>
-/// <param name="NoRace">Sending, but the website has no race now to show it in: it only passes the fuel on to the team.</param>
+/// <param name="NoRace">Sending, but the website has no race now to show it in: it only passes things on to the team.</param>
 public sealed record LiveTimingStatus(LiveTimingState State, string Problem = "", bool TeamSession = false, bool Trying = false,
     DateTimeOffset? LastAccepted = null, DateTimeOffset? NextTry = null, bool NoRace = false);
 
 /// <summary>
 /// Sends <see cref="LiveTimingPacket"/>s to the team's website: once a second during a team session, from the moment
-/// there's an address and a key. Its answer brings back the fuel of the teammate who's driving (<see cref="Teammate"/>).
+/// there's an address and a key. Its answer brings back what only the teammate who's driving knows (<see cref="Teammate"/>).
 /// When it isn't accepted:
 /// <list type="bullet">
 /// <item>401, wrong key: again after an hour.</item>
@@ -44,8 +44,8 @@ public sealed class LiveTimingSender : IDisposable
     private static readonly TimeSpan WrongKeyWait = TimeSpan.FromHours(1);
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);
     private const int LongestAnswer = 64 * 1024; // it's about 1 KB
-    /// <summary>Older than this, a teammate's fuel says nothing about the car any more.</summary>
-    private static readonly TimeSpan OldFuel = TimeSpan.FromMinutes(5);
+    /// <summary>Older than this, what a teammate sent says nothing about the car any more.</summary>
+    private static readonly TimeSpan OldNews = TimeSpan.FromMinutes(5);
 
     private sealed record Target(Uri Url, string Key);
 
@@ -62,7 +62,7 @@ public sealed class LiveTimingSender : IDisposable
     private TimeSpan _next;
     private int _misses;
     private bool _waitingForAnswer, _tryNow;
-    private (TeammateFuel Fuel, (int SubSession, int Number) Session, TimeSpan At)? _teammate;
+    private (TeammateNews News, (int SubSession, int Number) Session, TimeSpan At, Turn? Heading)? _teammate;
 
     /// <param name="handler">Tests only: stands in for the network.</param>
     public LiveTimingSender(string appVersion, HttpMessageHandler? handler = null, TimeProvider? clock = null)
@@ -86,14 +86,27 @@ public sealed class LiveTimingSender : IDisposable
     public LiveTimingStatus Status { get { lock (_gate) return _status; } }
 
     /// <summary>
-    /// The latest fuel in your team's car during this part of the session, from the overlay of whoever drove it, with its
-    /// age by now. Null when there's none. Once you're out of the car it can be your own.
+    /// The latest from the overlay of whoever drove your team's car during this part of the session, with its age by now.
+    /// Null when there's none. Once you're out of the car it can be your own.
     /// </summary>
-    public TeammateFuel? Teammate((int SubSession, int Number) session)
+    public TeammateNews? Teammate((int SubSession, int Number) session)
     {
         lock (_gate)
-            return _teammate is { } last && last.Session == session && Now - last.At is var age && age < OldFuel
-                ? last.Fuel with { Age = age.TotalSeconds } : null;
+        {
+            if (_teammate is not { } last || last.Session != session || Now - last.At is var age && age >= OldNews) return null;
+            return last.News with { Age = age.TotalSeconds, Share = last.News.Share == null ? null
+                : last.News.Share with { Heading = last.Heading?.At(Now) } };
+        }
+    }
+
+    /// <summary>The heading comes in once a second. In that time this turns from the one before to the new one, the short way.</summary>
+    private sealed record Turn(double From, double To, TimeSpan Start)
+    {
+        public double At(TimeSpan now)
+        {
+            double turn = Math.IEEERemainder(To - From, 360) * Math.Clamp((now - Start) / Interval, 0, 1);
+            return ((From + turn) % 360 + 360) % 360;
+        }
     }
 
     private TimeSpan Now => _clock.GetElapsedTime(_started);
@@ -253,7 +266,14 @@ public sealed class LiveTimingSender : IDisposable
                 _next = Now + wait;
                 if (_status.TeamSession) nextTry = _clock.GetLocalNow() + wait;
             }
-            if (answer?.Driver is { } driver) _teammate = (driver, session, Now - TimeSpan.FromSeconds(driver.Age));
+            if (answer?.Driver is { } driver)
+            {
+                // Right away when it's the first one in a while, or from someone else.
+                var before = _teammate is { } last && last.Session == session && last.News.UserId == driver.UserId
+                    && (Now - last.At).TotalSeconds < TeammateNews.UsualAge ? last.Heading?.At(Now) : null;
+                _teammate = (driver, session, Now - TimeSpan.FromSeconds(driver.Age),
+                    driver.Share?.Heading is double heading ? new(before ?? heading, heading, Now) : null);
+            }
             _status = new(state, problem, _status.TeamSession, _tryNow, accepted ? _clock.GetLocalNow() : _status.LastAccepted, nextTry,
                 answer?.NoRace == true);
         }

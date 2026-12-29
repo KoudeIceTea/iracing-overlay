@@ -86,6 +86,9 @@ public sealed class OverlayViewModel : ObservableObject
     /// </summary>
     public double WindArrowAngle { get => _windAngle; private set => Set(ref _windAngle, value); }
     public string WindSpeed { get => _windSpeed; private set => Set(ref _windSpeed, value); }
+    /// <summary>"WIND N": the arrow is relative to north instead of to the nose of your car.</summary>
+    public string WindLabel { get => _windLabel; private set => Set(ref _windLabel, value); }
+    private string _windLabel = "WIND";
     public bool HasWind { get => _hasWind; private set => Set(ref _hasWind, value); }
 
     private void ApplyHeader(SessionHeader h)
@@ -102,9 +105,10 @@ public sealed class OverlayViewModel : ObservableObject
         TotalCars = h.TotalCars.ToString(Inv);
         IsMulticlass = h.IsMulticlass;
         ClassName = ""; // the class header in the standings body shows it now
+        // "3/17", or in team sessions your own points and those of the whole team: "3, 10/17".
         Incidents = h.Incidents is not int incidents ? "--"
-            : string.IsNullOrEmpty(h.IncidentLimit) || h.IncidentLimit == "unlimited" ? incidents.ToString(Inv)
-            : $"{h.Incidents}/{h.IncidentLimit}";
+            : (h.TeamIncidents is int team ? $"{incidents}, {team}" : $"{incidents}")
+                + (string.IsNullOrEmpty(h.IncidentLimit) || h.IncidentLimit == "unlimited" ? "" : $"/{h.IncidentLimit}");
         BrakeBias = h.BrakeBias is float bb ? bb.ToString("0.0", Inv) + "%" : "";
         Clock = DateTime.Now.ToString("HH:mm", Inv);
         GameTime = h.GameTime;
@@ -114,6 +118,7 @@ public sealed class OverlayViewModel : ObservableObject
             // Round to whole degrees so the pointer doesn't re-render for sub-degree noise.
             WindArrowAngle = Math.Round(wind.FromDegrees + 180) % 360;
             WindSpeed = Math.Round(wind.SpeedKph).ToString(Inv);
+            WindLabel = wind.RelativeToCar ? "WIND" : "WIND N";
         }
 
     }

@@ -1,8 +1,8 @@
 # Live timing: what the website gets, and what it answers
 
 With a URL and a key in **Settings → General → Live timing website**, the overlay sends one packet a second to that URL
-during every team session in iRacing: practice, qualifying and the race. In the answer it gets the fuel of the teammate
-who's driving, because iRacing tells that only to whoever is in the car.
+during every team session in iRacing: practice, qualifying and the race. In the answer it gets what iRacing tells only to
+the teammate who's driving, such as the fuel.
 
 ## Request
 
@@ -22,7 +22,7 @@ The body is JSON (UTF-8), 25 to 35 KB with 40 to 48 cars. Every packet is comple
 | 401 (or 403) | key not valid | tries again after an hour |
 | anything else, or no answer within 10 seconds | trouble | tries again after 2, 4, 8, … seconds, up to every minute |
 
-- Accept packets when there's no race as well. Nothing has to be shown then, but the team still shares the fuel.
+- Accept packets when there's no race as well. Nothing has to be shown then, but the team still shares the fuel and wind.
 - Redirects aren't followed.
 - The overlay starts over (tries at once, then short waits again) when it joins a session, when iRacing moves on to
   qualifying or the race, when the URL or key changes, and with the button in the settings. It stops when it leaves the
@@ -30,7 +30,8 @@ The body is JSON (UTF-8), 25 to 35 KB with 40 to 48 cars. Every packet is comple
 - `test: true` is a packet from that button outside a team session. Answer it like any other, but don't store it. If
   iRacing isn't running, it has no session and no cars.
 
-The body of a 2xx is JSON. The overlay ignores what it doesn't know, and an answer without a body only means no fuel.
+The body of a 2xx is JSON. The overlay ignores what it doesn't know, and an answer without a body only means that there's
+nothing from a teammate.
 
 ```ts
 interface Answer {
@@ -39,20 +40,22 @@ interface Answer {
     userId: number;               // both from the `sender` of their packet
     name: string | null;
     age: number;                  // seconds since that packet came in, by the clock of the website
-    fuel: Fuel;                   // the `fuel` of that packet, unchanged
+    fuel: Fuel;                   // the `fuel` and `share` of that packet, unchanged
+    share?: Share | null;
   };
 }
 ```
 
 To fill in `driver`:
 
-1. A packet with `sender.driving` and `fuel` comes from whoever is in the car. Remember its `sender`, its `fuel` and when
-   it came in, for that car (the start number of the one with `ours`), `session.subSessionId` and `session.number`.
+1. A packet with `sender.driving` and `fuel` comes from whoever is in the car. Remember its `sender`, `fuel`, `share` and
+   when it came in, for that car (the start number of the one with `ours`), `session.subSessionId` and `session.number`.
 2. Answer every other packet with what is remembered for the same three.
 3. Leave out packets with `test: true`, and forget it after five minutes without news.
 
-The overlay shows this in the fuel calculator while you aren't in the car yourself: with the driver's name, dimmed when
-it's older than 10 seconds, and no longer after 5 minutes.
+While you aren't in the car yourself, the overlay shows the driver's name and fuel in the fuel calculator: dimmed when
+it's older than 10 seconds, and no longer after 5 minutes. The wind arrow is then relative to the nose of the car they're
+in, instead of to north. Pass on everything in `share`, also what isn't described here: a newer overlay can have more.
 
 ## Several teammates at once
 
@@ -82,6 +85,7 @@ interface LiveTimingPacket {
   cars: Car[];                    // every car, by class and official position
   relative: RelativeCar[];        // cars on track, from furthest ahead of our car to furthest behind; ours has gap 0
   fuel: Fuel | null;              // only from the driver in the car; goes back to the others, see Answer
+  share: Share | null;            // the same, and only meant for the other overlays
   lap: Lap | null;                // only from the driver in the car
   brakeBias: number | null;       // only from the driver in the car, %
 }
@@ -109,7 +113,7 @@ interface Session {
   laps: number | null;            // race distance; null = timed
   lapsToGo: number | null;        // race: laps the leader of our class still has to drive (estimate in timed races)
   timeOfDay: string | null;       // in the game, "14:05"
-  incidents: { mine: number; team: number; limit: number | null };  // mine = the sender's
+  incidents: { mine: number; team: number; limit: number | null };  // mine = the sender's; team = everyone together
 }
 
 interface Weather {
@@ -184,6 +188,10 @@ interface Fuel {
   laps: number;                   // measured in this session
 }
 
+interface Share {
+  heading: number | null;         // which way our car points: 0 = north, 90 = east
+}
+
 interface FuelUse {
   perLap: number;
   lapsLeft: number | null;        // laps to empty
@@ -219,3 +227,7 @@ interface Lap {
 - **Lap times:** save `recentLaps` by car and lap number, and overwrite what's there. That gives every lap from the first
   packet on, also when packets are missed. The list starts again when another driver gets in, so keep the laps you have.
 - **Laps before the first packet** are gone: iRacing only gives the last and the best one.
+- **Incidents:** `incidents.team` is iRacing's own count for the whole team, and the same in everyone's packets. There's
+  nothing to add up, and `limit` counts for that one.
+- **Wind from the car:** `weather.wind.from - share.heading` is where it comes from as seen from the nose: 0 = headwind,
+  90 = from the right.

@@ -17,15 +17,12 @@ public sealed record FuelSnapshot(double? Level = null, double? Capacity = null,
     double? Minimum = null, double? Maximum = null, int Count = 0, int HistoricalCount = 0, bool InGarage = false,
     double? LineLevel = null, double? LapsToGo = null, string? Driver = null, int? Age = null)
 {
-    /// <summary>A teammate is heard every second or two.</summary>
-    private const int UsualAge = 10;
-
-    internal static FuelSnapshot From(TeammateFuel teammate)
+    internal static FuelSnapshot From(TeammateNews teammate)
     {
         var f = teammate.Fuel;
         return new(f.Level, f.Capacity, f.LastLap?.PerLap, f.Average5?.PerLap, f.Average10?.PerLap, f.Session?.PerLap,
             f.Lowest?.PerLap, f.Highest?.PerLap, f.Laps, LineLevel: f.AtLine, LapsToGo: f.LapsToGo,
-            Driver: string.IsNullOrWhiteSpace(teammate.Name) ? "Teammate" : teammate.Name.Trim(), Age: teammate.Age >= UsualAge ? (int)teammate.Age : null);
+            Driver: string.IsNullOrWhiteSpace(teammate.Name) ? "Teammate" : teammate.Name.Trim(), Age: teammate.IsOld ? (int)teammate.Age : null);
     }
 
     // Both from the fuel on board at the line, so they change with the consumption, once a lap.
@@ -64,9 +61,9 @@ public sealed class FuelHistory
     private double? _min, _max, _last, _last5, _last10;
 
     /// <param name="lapsToGo">Races: laps your class still has to drive right now.</param>
-    /// <param name="teammate">The latest fuel in your car from the overlay of whoever drove it.</param>
+    /// <param name="teammate">The latest from the overlay of the teammate driving your car; only when you aren't.</param>
     public FuelSnapshot Update(TelemetryFrame frame, SessionData session, int player, int sessionId, int number, double time,
-        double? lapsToGo = null, TeammateFuel? teammate = null)
+        double? lapsToGo = null, TeammateNews? teammate = null)
     {
         double? capacity = session.FuelCapacity > 0 && double.IsFinite(session.FuelCapacity) ? session.FuelCapacity : null;
 
@@ -119,7 +116,7 @@ public sealed class FuelHistory
 
         // Not in the car: show the fuel of the teammate who is, or else the setup fuel, which is what you'll have when you
         // get in. That's kept when you do: the figures stay as they were until you cross the line.
-        if (!inCar && teammate != null && teammate.UserId != session.DriverUserId)
+        if (teammate != null)
         {
             _levelAtLine = teammate.Fuel.Level;
             _toGoAtLine = lapsToGo;

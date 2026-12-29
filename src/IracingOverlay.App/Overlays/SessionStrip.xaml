@@ -46,7 +46,7 @@
             </StackPanel>
             <Border Tag="Wind">
                 <StackPanel Style="{StaticResource Field}" Visibility="{Binding WindSpeed, Converter={x:Static local:Converters.EmptyToCollapsed}}">
-                    <TextBlock Style="{StaticResource HeaderLabel}" Text="WIND" />
+                    <TextBlock Style="{StaticResource HeaderLabel}" Text="{Binding WindLabel}" />
                     <Path Width="18" Height="18" Margin="0,0,5,0" VerticalAlignment="Center" Fill="{StaticResource AccentBrush}"
                           Data="M9,1 L15.5,8.5 L11,8.5 L11,17 L7,17 L7,8.5 L2.5,8.5 Z" RenderTransformOrigin="0.5,0.5">
                         <Path.RenderTransform><RotateTransform Angle="{Binding WindArrowAngle}" /></Path.RenderTransform>

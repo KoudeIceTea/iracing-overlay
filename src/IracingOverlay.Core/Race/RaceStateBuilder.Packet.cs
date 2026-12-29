@@ -57,7 +57,7 @@ public static partial class RaceStateBuilder
         int laps = t.GetInt("SessionLapsTotal", 0, UnlimitedLaps);
         var ownClass = own == null ? null : classes.First(group => group.Contains(own));
         string timeOfDay = FormatTimeOfDay(t.GetDouble("SessionTimeOfDay", 0, -1));
-        var wind = ReadWind(t, driving: false); // from north
+        var wind = ReadWind(t, heading: null); // from north
         float bias = t.GetFloat("dcBrakeBias");
         return new LiveTimingPacket
         {
@@ -91,6 +91,7 @@ public static partial class RaceStateBuilder
             Fuel = driving ? ToTimingFuel(fuel) : null,
             Lap = driving ? ToTimingLap(delta) : null,
             BrakeBias = driving && bias > 0 ? Number(bias, 2) : null,
+            Share = driving ? new(Number(Heading(t), 1)) : null,
         };
     }
 

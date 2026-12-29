@@ -38,6 +38,7 @@ public sealed record LiveTimingPacket
     public TimingFuel? Fuel { get; init; }
     public TimingLap? Lap { get; init; }
     public double? BrakeBias { get; init; }
+    public TimingShare? Share { get; init; }
 
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json);
 }
@@ -133,6 +134,13 @@ public sealed record TimingLap(double? Current, double? Last, double? Best, doub
 
 /// <summary>The lap in progress against the driver's own best lap, best sectors and last lap; negative = faster.</summary>
 public sealed record TimingDelta(double? Best, double? Optimal, double? Last);
+
+/// <summary>
+/// For the overlays of the rest of the team. The website passes it on as it is, so there can be more in it without a
+/// change there.
+/// </summary>
+/// <param name="Heading">Which way the car points: 0 = north, 90 = east.</param>
+public sealed record TimingShare(double? Heading);
 
 /// <param name="Delta">Against the driver's best time in this sector.</param>
 /// <param name="PreviousLap">Not driven yet on this lap: this is the lap before.</param>

@@ -37,8 +37,10 @@ public static partial class RaceStateBuilder
 
     public static RaceSnapshot Build(TelemetryFrame t, SessionData s, RaceOptions o, LapHistory? history = null,
         FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null,
-        ReferenceLaps? referenceLaps = null, TeammateFuel? teammate = null)
+        ReferenceLaps? referenceLaps = null, TeammateNews? teammate = null)
     {
+        // Your own PC knows best while you drive, and what you sent yourself says nothing once you're out.
+        if (t.GetBool("IsOnTrack") || teammate?.UserId == s.DriverUserId) teammate = null;
         int sessionNumber = t.GetInt("SessionNum");
         int sessionId = t.GetInt("SessionUniqueID");
         double time = s.IsReplay && t.Has("ReplaySessionTime") ? t.GetDouble("ReplaySessionTime") : t.GetDouble("SessionTime");
@@ -76,7 +78,7 @@ public static partial class RaceStateBuilder
         foreach (var car in cars.Values) car.Estimate = referenceLaps?.EstimateFor(car.Driver);
         GapLap LapOf(Car car) => GapLapFor(car, cars.Values, referenceLaps);
 
-        var header = BuildHeader(t, s, sessionType, isRace, focus, focusClassCars, cars.Count, classes.Count > 1);
+        var header = BuildHeader(t, s, sessionType, isRace, focus, focusClassCars, cars.Count, classes.Count > 1, teammate);
         var standings = classes
             .Select(c => BuildClass(c, focusIdx, c[0].Driver.ClassId == focusClass, isRace, raceStarted, s.TyreCompounds, o,
                 // Live gaps in your own class match the relative's; another class is timed on a lap of its own.
@@ -86,7 +88,8 @@ public static partial class RaceStateBuilder
         var relative = relativeFocus == null ? []
             : BuildRelative(cars.Values, relativeFocus, raceStarted && relativeFocus.InWorld, o, LapOf(relativeFocus));
         var relativeHeader = relativeFocus == focus ? header : BuildHeader(t, s, sessionType, isRace, relativeFocus,
-            classes.FirstOrDefault(c => c[0].Driver.ClassId == relativeFocus?.Driver.ClassId) ?? [], cars.Count, classes.Count > 1);
+            classes.FirstOrDefault(c => c[0].Driver.ClassId == relativeFocus?.Driver.ClassId) ?? [], cars.Count, classes.Count > 1,
+            teammate);
 
         var fuel = fuelHistory?.Update(t, s, player, sessionId, sessionNumber, time,
             isRace && cars.TryGetValue(player, out var own)
@@ -282,7 +285,7 @@ public static partial class RaceStateBuilder
     }
 
     private static SessionHeader BuildHeader(TelemetryFrame t, SessionData s, string sessionType, bool isRace,
-        Car? focus, List<Car> focusClassCars, int totalCars, bool isMulticlass)
+        Car? focus, List<Car> focusClassCars, int totalCars, bool isMulticlass, TeammateNews? teammate)
     {
         double remain = t.GetDouble("SessionTimeRemain", 0, -1);
         bool timed = remain is >= 0 and <= LongestSession;
@@ -316,10 +319,11 @@ public static partial class RaceStateBuilder
             FocusClassName: focus?.Driver.ClassShortName ?? "",
             FocusClassSof: StrengthOfField(focusClassCars.Select(c => c.Driver.IRating)),
             Incidents: ownCar ? t.GetInt("PlayerCarMyIncidentCount") : null,
+            TeamIncidents: ownCar && s.IsTeamRacing ? t.GetInt("PlayerCarTeamIncidentCount") : null,
             IncidentLimit: s.IncidentLimit,
             BrakeBias: driving && bias > 0 ? bias : null,
             GameTime: FormatTimeOfDay(t.GetDouble("SessionTimeOfDay", 0, -1)),
-            Wind: ReadWind(t, driving));
+            Wind: ReadWind(t, driving ? Heading(t) : ownCar && teammate is { IsOld: false } ? teammate.Share?.Heading : null));
     }
 
     private static string FormatTimeOfDay(double seconds)
@@ -330,17 +334,18 @@ public static partial class RaceStateBuilder
     }
 
     /// <summary>
-    /// WindDir is the compass direction the wind blows from (clockwise from north) and YawNorth is our
-    /// heading on the same compass, so their difference is where the wind comes from relative to the
-    /// nose. YawNorth is only meaningful with us in the car; otherwise report it relative to north.
+    /// WindDir is the compass direction the wind blows from (clockwise from north). With the heading of the car on the
+    /// same compass, their difference is where the wind comes from relative to the nose. Null = relative to north.
     /// </summary>
-    private static WindInfo? ReadWind(TelemetryFrame t, bool driving)
+    private static WindInfo? ReadWind(TelemetryFrame t, double? heading)
     {
         if (!t.Has("WindDir")) return null;
-        double fromRad = t.GetDouble("WindDir") - (driving ? t.GetDouble("YawNorth") : 0);
-        double degrees = (fromRad * 180 / Math.PI % 360 + 360) % 360;
-        return new WindInfo(degrees, t.GetDouble("WindVel") * 3.6, driving);
+        double degrees = t.GetDouble("WindDir") * 180 / Math.PI - (heading ?? 0);
+        return new WindInfo((degrees % 360 + 360) % 360, t.GetDouble("WindVel") * 3.6, heading.HasValue);
     }
+
+    /// <summary>Which way your car points (0 = north, 90 = east). Only meaningful while you're in it.</summary>
+    private static double Heading(TelemetryFrame t) => (t.GetDouble("YawNorth") * 180 / Math.PI % 360 + 360) % 360;
 
     /// <summary>Maps iRacing compound names ("Hard", "Medium", "Soft", "Dry", "Wet", "Primary", …) to an icon family.</summary>
     private static TyreCompound ClassifyTyre(int index, IReadOnlyList<string> names)

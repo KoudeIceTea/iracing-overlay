@@ -67,6 +67,8 @@ public sealed record SessionHeader(
     string FocusClassName,
     int FocusClassSof,
     int? Incidents,
+    /// <summary>Team sessions: the points of everyone in the team together. iRacing keeps count, also of who has left.</summary>
+    int? TeamIncidents,
     string IncidentLimit,
     /// <summary>Brake bias in %, or null when the car doesn't expose it (or we're not driving).</summary>
     float? BrakeBias,

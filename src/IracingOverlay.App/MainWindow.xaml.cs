@@ -184,10 +184,10 @@ public partial class MainWindow : Window
         {
             LiveTimingState.NotSetUp => ("Off", status.Problem.Length > 0 ? status.Problem
                 : "Fill in the URL and the key to share your team sessions: standings, relative, lap times and fuel, once a second. " +
-                    "While a teammate drives, your fuel overlay then shows their fuel."),
+                    "While a teammate drives, your overlays then show their fuel and wind direction."),
             LiveTimingState.Ready => ("Ready", "Starts by itself in a team session. Send a test packet to check the URL and key."),
             LiveTimingState.Sending => ("Sending", $"Last packet at {At(status.LastAccepted)}." + (status.NoRace
-                ? " The website has no race now, so it shows nothing and only shares the fuel with your team." : "")),
+                ? " The website has no race now, so it shows nothing and only shares the fuel and wind with your team." : "")),
             LiveTimingState.TestAccepted => ("The test packet was accepted", $"Sent at {At(status.LastAccepted)}. Starts by itself in a team session."),
             LiveTimingState.KeyRefused => ("The website doesn't accept this key", $"Check the key. {again}"),
             _ => ("Not sending", $"{status.Problem} {again}"),
