@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IracingOverlay.App.ViewModels;
@@ -170,6 +172,34 @@ public sealed class AppSettings
     public bool StandingsLiveUpdates { get; set; }
     public int RelativeCarsAhead { get; set; } = 4;
     public int RelativeCarsBehind { get; set; } = 4;
+    /// <summary>Live timing: where team sessions are sent to (see LiveTimingSender). Empty = nowhere.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LiveTimingUrl { get; set; }
+    /// <summary>
+    /// The website's key, encrypted for this Windows user: a settings file that's shared or copied to another PC
+    /// doesn't give it away (and has to be given the key again).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LiveTimingKeyProtected { get; set; }
+
+    [JsonIgnore]
+    internal string LiveTimingKey
+    {
+        get
+        {
+            try
+            {
+                return LiveTimingKeyProtected is { Length: > 0 } text ? Encoding.UTF8.GetString(
+                    ProtectedData.Unprotect(Convert.FromBase64String(text), null, DataProtectionScope.CurrentUser)) : "";
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                return ""; // from another PC or user
+            }
+        }
+        set => LiveTimingKeyProtected = value.Length == 0 ? null : Convert.ToBase64String(
+            ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

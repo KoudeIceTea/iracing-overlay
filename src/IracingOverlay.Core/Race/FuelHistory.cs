@@ -1,3 +1,4 @@
+using IracingOverlay.Core.LiveTiming;
 using IracingOverlay.Core.Sdk;
 
 namespace IracingOverlay.Core.Race;
@@ -9,14 +10,42 @@ namespace IracingOverlay.Core.Race;
 /// <param name="LineLevel">Fuel on board as you last crossed the line (follows the fuel while refuelling), so laps
 /// to empty and pits to end change together with the consumption figures, once a lap.</param>
 /// <param name="LapsToGo">Races only: laps your class still had to drive as you last crossed the line, for "pits to end".</param>
+/// <param name="Driver">Everything here is what this teammate sees while driving your car, shared through the website.</param>
+/// <param name="Age">Seconds since they were last heard, once that's longer ago than usual.</param>
 public sealed record FuelSnapshot(double? Level = null, double? Capacity = null, double? Last = null,
     double? Last5 = null, double? Last10 = null, double? Personal = null,
     double? Minimum = null, double? Maximum = null, int Count = 0, int HistoricalCount = 0, bool InGarage = false,
-    double? LineLevel = null, double? LapsToGo = null);
+    double? LineLevel = null, double? LapsToGo = null, string? Driver = null, int? Age = null)
+{
+    /// <summary>A teammate is heard every second or two.</summary>
+    private const int UsualAge = 10;
+
+    internal static FuelSnapshot From(TeammateFuel teammate)
+    {
+        var f = teammate.Fuel;
+        return new(f.Level, f.Capacity, f.LastLap?.PerLap, f.Average5?.PerLap, f.Average10?.PerLap, f.Session?.PerLap,
+            f.Lowest?.PerLap, f.Highest?.PerLap, f.Laps, LineLevel: f.AtLine, LapsToGo: f.LapsToGo,
+            Driver: string.IsNullOrWhiteSpace(teammate.Name) ? "Teammate" : teammate.Name.Trim(), Age: teammate.Age >= UsualAge ? (int)teammate.Age : null);
+    }
+
+    // Both from the fuel on board at the line, so they change with the consumption, once a lap.
+
+    /// <summary>Laps to empty at a consumption (litres per lap).</summary>
+    public double? LapsLeft(double? burn) => burn > 0 && LineLevel is double level ? level / burn : null;
+
+    /// <summary>
+    /// Races only: tanks of fuel still needed beyond what's on board at a consumption (0.00 = you can make it to
+    /// the end; 1.35 = two stops, the second one a short one).
+    /// </summary>
+    public double? PitsToEnd(double? burn) =>
+        burn > 0 && LapsToGo is double toGo && LineLevel is double level && Capacity is > 0 and double tank
+            ? Math.Max(0, (toGo * burn.Value - level) / tank) : null;
+}
 
 /// <summary>
 /// Measures line-to-line consumption in litres from live data of your own car while you drive it. iRacing doesn't
-/// send a teammate's fuel data to your PC, so their stints can't be measured. The 10-lap window starts filled with
+/// send a teammate's fuel data to your PC: during their stints this passes on what their overlay shares, if it does,
+/// and your own figures stay as they were. The 10-lap window starts filled with
 /// iRacing's own history for this car and track (fueldata.ini); each lap you drive replaces the oldest of those.
 /// Kept per session and car, so getting out of the car or watching a replay never clears it.
 /// </summary>
@@ -35,8 +64,9 @@ public sealed class FuelHistory
     private double? _min, _max, _last, _last5, _last10;
 
     /// <param name="lapsToGo">Races: laps your class still has to drive right now.</param>
+    /// <param name="teammate">The latest fuel in your car from the overlay of whoever drove it.</param>
     public FuelSnapshot Update(TelemetryFrame frame, SessionData session, int player, int sessionId, int number, double time,
-        double? lapsToGo = null)
+        double? lapsToGo = null, TeammateFuel? teammate = null)
     {
         double? capacity = session.FuelCapacity > 0 && double.IsFinite(session.FuelCapacity) ? session.FuelCapacity : null;
 
@@ -87,10 +117,16 @@ public sealed class FuelHistory
         }
         else _sampling = false;
 
-        // Not in the car: show the setup fuel, which is what you'll have when you get in.
+        // Not in the car: show the fuel of the teammate who is, or else the setup fuel, which is what you'll have when you
+        // get in. That's kept when you do: the figures stay as they were until you cross the line.
+        if (!inCar && teammate != null && teammate.UserId != session.DriverUserId)
+        {
+            _levelAtLine = teammate.Fuel.Level;
+            _toGoAtLine = lapsToGo;
+            return FuelSnapshot.From(teammate);
+        }
         if (!inCar || level is not double now)
         {
-            // Kept when you get in: the figures stay as they were until you cross the line.
             double? setup = entry ? session.SetupFuel : null;
             _levelAtLine = setup;
             _toGoAtLine = lapsToGo;

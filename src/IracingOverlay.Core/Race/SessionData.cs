@@ -33,10 +33,17 @@ public sealed record SessionDefinition(int Num, string Type, string Name, IReadO
 public sealed class SessionData
 {
     public string TrackName { get; private init; } = "";
+    /// <summary>The layout ("Full Course"); empty when the track has only one.</summary>
+    public string TrackConfig { get; private init; } = "";
     /// <summary>Length of the racing line in metres (WeekendInfo.TrackLength, given in km).</summary>
     public double TrackLengthMeters { get; private init; }
     public string IncidentLimit { get; private init; } = "";
     public int DriverCarIdx { get; private init; } = -1;
+    /// <summary>
+    /// iRacing customer id of whoever runs this PC. In a team session that person is only in <see cref="Drivers"/>
+    /// while they're the one in the car.
+    /// </summary>
+    public int DriverUserId { get; private init; }
     public bool IsTeamRacing { get; private init; }
     public int SubSessionId { get; private init; }
     public double FuelCapacity { get; private init; }
@@ -129,6 +136,7 @@ public sealed class SessionData
         return new SessionData
         {
             TrackName = weekend["TrackDisplayName"].Str(weekend["TrackName"].Str()),
+            TrackConfig = weekend["TrackConfigName"].Str(),
             TrackLengthMeters = weekend["TrackLength"].Float() * 1000,
             IncidentLimit = weekend["WeekendOptions"]["IncidentLimit"].Str(),
             IsTeamRacing = weekend["TeamRacing"].Int() == 1,
@@ -141,6 +149,7 @@ public sealed class SessionData
             FuelDataTrackKey = ToFuelDataTrackKey(weekend["TrackName"].Str()),
             SimMode = weekend["SimMode"].Str(),
             DriverCarIdx = driverInfo["DriverCarIdx"].Int(-1),
+            DriverUserId = driverInfo["DriverUserID"].Int(),
             Drivers = drivers,
             Sessions = sessions,
             QualifyResults = ParseResults(root["QualifyResultsInfo"]["Results"]),

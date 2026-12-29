@@ -2,11 +2,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using IracingOverlay.App.Interop;
 using IracingOverlay.App.Updates;
+using IracingOverlay.Core.LiveTiming;
 using UpdateState = IracingOverlay.App.Updates.UpdateStatus; // the window already has an UpdateStatus() method
 
 namespace IracingOverlay.App;
@@ -48,6 +50,10 @@ public partial class MainWindow : Window
         app.ConnectionStateChanged += UpdateStatus;
         app.Updates.Changed += ShowUpdateState;
         ShowUpdateState();
+        LiveTimingUrl.Text = app.Settings.LiveTimingUrl ?? "";
+        LiveTimingKey.Password = app.Settings.LiveTimingKey;
+        app.LiveTiming.Changed += () => Dispatcher.BeginInvoke(ShowLiveTiming);
+        ShowLiveTiming();
         UpdateStatus();
     }
 
@@ -99,6 +105,7 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         if (_app.IsExiting) return;
         e.Cancel = true;
+        SaveLiveTiming();
         Hide();
         _app.Settings.Save();
     }
@@ -140,6 +147,54 @@ public partial class MainWindow : Window
     }
 
     private void OnResetPositions(object sender, RoutedEventArgs e) => _app.ResetPositions();
+
+    // ----- Live timing -----
+
+    private void OnLiveTimingTyped(object sender, RoutedEventArgs e) => ShowLiveTiming(); // the button needs both
+
+    private void OnLiveTimingEntered(object sender, RoutedEventArgs e) => SaveLiveTiming();
+
+    private void OnLiveTimingKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) SaveLiveTiming();
+    }
+
+    private void OnLiveTimingTry(object sender, RoutedEventArgs e)
+    {
+        SaveLiveTiming();
+        _app.LiveTiming.TryNow();
+    }
+
+    private void SaveLiveTiming()
+    {
+        _app.SetLiveTiming(LiveTimingUrl.Text, LiveTimingKey.Password);
+        ShowLiveTiming();
+    }
+
+    private void ShowLiveTiming()
+    {
+        LiveTimingUrlHint.Text = Uri.TryCreate(_app.Settings.LiveTimingUrl, UriKind.Absolute, out var url) && url.Scheme == "http" && !url.IsLoopback
+            ? "This address isn't encrypted, so others could read your key along the way. Use https if the website has it."
+            : "The full address from the website, for example https://example.com/api/live-timing.";
+
+        var status = _app.LiveTiming.Status;
+        static string At(DateTimeOffset? time) => time?.ToString("HH:mm:ss") ?? "";
+        string again = status.NextTry != null ? $"Trying again at {At(status.NextTry)}." : "";
+        (LiveTimingTitle.Text, LiveTimingHint.Text) = status.State switch
+        {
+            LiveTimingState.NotSetUp => ("Off", status.Problem.Length > 0 ? status.Problem
+                : "Fill in the URL and the key to share your team sessions: standings, relative, lap times and fuel, once a second. " +
+                    "While a teammate drives, your fuel overlay then shows their fuel."),
+            LiveTimingState.Ready => ("Ready", "Starts by itself in a team session. Send a test packet to check the URL and key."),
+            LiveTimingState.Sending => ("Sending", $"Last packet at {At(status.LastAccepted)}." + (status.NoRace
+                ? " The website has no race now, so it shows nothing and only shares the fuel with your team." : "")),
+            LiveTimingState.TestAccepted => ("The test packet was accepted", $"Sent at {At(status.LastAccepted)}. Starts by itself in a team session."),
+            LiveTimingState.KeyRefused => ("The website doesn't accept this key", $"Check the key. {again}"),
+            _ => ("Not sending", $"{status.Problem} {again}"),
+        };
+        LiveTimingTry.Content = status.Trying ? "Sending…" : status.TeamSession ? "Try now" : "Send test";
+        LiveTimingTry.IsEnabled = !status.Trying && LiveTimingUrl.Text.Length > 0 && LiveTimingKey.Password.Length > 0;
+    }
 
     // ----- Updates -----
 

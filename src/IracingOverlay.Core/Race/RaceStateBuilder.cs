@@ -1,14 +1,16 @@
 using System.Globalization;
+using IracingOverlay.Core.LiveTiming;
 using IracingOverlay.Core.Sdk;
 
 namespace IracingOverlay.Core.Race;
 
 /// <summary>Turns a raw telemetry frame + session info into display-ready standings and relative rows.</summary>
-public static class RaceStateBuilder
+public static partial class RaceStateBuilder
 {
     private const int SessionStateRacing = 4;
     private const int TrackSurfaceNotInWorld = -1;
     private const int UnlimitedLaps = 32767;
+    private const double LongestSession = 86400 * 2; // without a time limit iRacing reports a week
     private const float MinPlausibleLap = 15f;
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -35,7 +37,7 @@ public static class RaceStateBuilder
 
     public static RaceSnapshot Build(TelemetryFrame t, SessionData s, RaceOptions o, LapHistory? history = null,
         FuelHistory? fuelHistory = null, SectorTimer? sectors = null, RadarTracker? radar = null,
-        ReferenceLaps? referenceLaps = null)
+        ReferenceLaps? referenceLaps = null, TeammateFuel? teammate = null)
     {
         int sessionNumber = t.GetInt("SessionNum");
         int sessionId = t.GetInt("SessionUniqueID");
@@ -86,14 +88,18 @@ public static class RaceStateBuilder
         var relativeHeader = relativeFocus == focus ? header : BuildHeader(t, s, sessionType, isRace, relativeFocus,
             classes.FirstOrDefault(c => c[0].Driver.ClassId == relativeFocus?.Driver.ClassId) ?? [], cars.Count, classes.Count > 1);
 
+        var fuel = fuelHistory?.Update(t, s, player, sessionId, sessionNumber, time,
+            isRace && cars.TryGetValue(player, out var own)
+                && classes.FirstOrDefault(c => c[0].Driver.ClassId == own.Driver.ClassId) is { } ownClass
+                ? LapsToGo(t, ownClass[0]) : null, teammate) ?? new();
+        var delta = BuildDelta(t, sectors, player, sessionId, sessionNumber, s, cars);
         return new RaceSnapshot(header, standings, relative, relativeHeader, sessionId, sessionNumber, focusIdx, time)
         {
-            Fuel = fuelHistory?.Update(t, s, player, sessionId, sessionNumber, time,
-                isRace && cars.TryGetValue(player, out var own)
-                    && classes.FirstOrDefault(c => c[0].Driver.ClassId == own.Driver.ClassId) is { } ownClass
-                    ? LapsToGo(t, ownClass[0]) : null) ?? new(),
-            Delta = BuildDelta(t, sectors, player, sessionId, sessionNumber, s, cars),
+            Fuel = fuel,
+            Delta = delta,
             Radar = radar?.Build(t, s, player, sessionId) ?? new(),
+            LiveTiming = () => BuildPacket(t, s, session, isRace, raceStarted, classes, cars.GetValueOrDefault(player),
+                fuel, delta, history, LapOf),
         };
     }
 
@@ -279,7 +285,7 @@ public static class RaceStateBuilder
         Car? focus, List<Car> focusClassCars, int totalCars, bool isMulticlass)
     {
         double remain = t.GetDouble("SessionTimeRemain", 0, -1);
-        bool timed = remain is >= 0 and <= 86400 * 2;
+        bool timed = remain is >= 0 and <= LongestSession;
         string time = timed ? FormatClock(remain) : "--:--";
 
         int done = Math.Max(focus?.LapCompleted ?? 0, 0);
@@ -362,7 +368,7 @@ public static class RaceStateBuilder
         int remainEx = t.GetInt("SessionLapsRemainEx", 0, UnlimitedLaps);
         if (remainEx is >= 0 and < UnlimitedLaps) return Math.Max(0, remainEx - Math.Max(leader.Pct, 0));
         double remain = t.GetDouble("SessionTimeRemain", 0, -1);
-        if (remain is >= 0 and <= 86400 * 2 && LapReference(leader) is { } leaderLap) return remain / leaderLap;
+        if (remain is >= 0 and <= LongestSession && LapReference(leader) is { } leaderLap) return remain / leaderLap;
         return null;
     }
 
@@ -390,12 +396,8 @@ public static class RaceStateBuilder
             string gap, interval;
             if (isRace)
             {
-                gap = c == leader ? "Leader" : raceStarted ? RaceGap(c, leader, liveLap) : "--";
-                interval = ahead == null ? "" : !raceStarted ? "--"
-                    // Times at the line only compare cars in their official order: a car the live order moved
-                    // here hasn't crossed the line since, so its line time is from a different moment.
-                    : (liveLap != null && BothLive(c, ahead)) || ahead.OfficialPosition == c.OfficialPosition - 1
-                        ? RaceGap(c, ahead, liveLap) : "--";
+                gap = c == leader ? "Leader" : (raceStarted ? RaceGap(c, leader, liveLap) : default).ToString();
+                interval = ahead == null ? "" : (raceStarted ? RaceInterval(c, ahead, liveLap) : default).ToString();
             }
             else
             {
@@ -471,12 +473,25 @@ public static class RaceStateBuilder
     private static bool BothLive(Car car, Car reference) =>
         car.InWorld && reference.InWorld && !car.ResultsOnly && !reference.ResultsOnly;
 
-    private static string RaceGap(Car car, Car reference, GapLap? liveLap)
+    /// <summary>How far a car is behind another one: in seconds, or in whole laps from one lap on. Neither = not known.</summary>
+    private readonly record struct Behind(double? Seconds, int Laps = 0)
+    {
+        public override string ToString() => Laps > 0 ? $"+{Laps}L" : Seconds is double seconds ? FormatGap(seconds) : "--";
+    }
+
+    /// <summary>The gap to the car one place ahead.</summary>
+    private static Behind RaceInterval(Car car, Car ahead, GapLap? liveLap) =>
+        // Times at the line only compare cars in their official order: a car the live order moved here hasn't
+        // crossed the line since, so its line time is from a different moment.
+        (liveLap != null && BothLive(car, ahead)) || ahead.OfficialPosition == car.OfficialPosition - 1
+            ? RaceGap(car, ahead, liveLap) : default;
+
+    private static Behind RaceGap(Car car, Car reference, GapLap? liveLap)
     {
         if (liveLap is { } gapLap && BothLive(car, reference))
         {
             int lapsDown = (int)Math.Floor(reference.Progress - car.Progress);
-            return lapsDown >= 1 ? $"+{lapsDown}L" : FormatGap(LiveGap(car, reference, gapLap));
+            return lapsDown >= 1 ? new(null, lapsDown) : new(LiveGap(car, reference, gapLap));
         }
 
         // At the line: iRacing's time behind the leader as each car last crossed it (also kept for cars left out
@@ -485,9 +500,8 @@ public static class RaceStateBuilder
         // line, so they always agree.
         float carTime = LineTime(car), refTime = LineTime(reference);
         float delta = carTime - refTime;
-        if (carTime < 0 || refTime < 0 || delta <= 0) return "--";
-        if (NormalLap(reference) is float lap && delta >= lap) return $"+{(int)(delta / lap)}L";
-        return FormatGap(delta);
+        if (carTime < 0 || refTime < 0 || delta <= 0) return default;
+        return NormalLap(reference) is float lap && delta >= lap ? new(null, (int)(delta / lap)) : new(delta);
     }
 
     /// <summary>

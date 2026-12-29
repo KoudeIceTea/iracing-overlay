@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using IracingOverlay.Core.LiveTiming;
 using IracingOverlay.Core.Race;
 using IracingOverlay.Core.Sdk;
 
@@ -23,6 +24,8 @@ public sealed class TelemetryService : IDisposable
     private volatile RaceOptions _options = new();
     public RaceOptions Options { get => _options; set => _options = value; }
     public string? LastError { get; private set; }
+    /// <summary>Shares team sessions with a website, and brings back a teammate's fuel; null = this app doesn't.</summary>
+    public LiveTimingSender? LiveTiming { get; init; }
 
     public void Start()
     {
@@ -64,6 +67,7 @@ public sealed class TelemetryService : IDisposable
                 fuelHistory = null;
                 sectorTimer = null;
                 radarTracker = null;
+                LiveTiming?.Update(false, default, () => new LiveTimingPacket()); // the test button works without iRacing
                 Thread.Sleep(1000);
                 continue;
             }
@@ -83,13 +87,16 @@ public sealed class TelemetryService : IDisposable
 
                     if (_session != null)
                     {
+                        bool teamSession = _session.IsTeamRacing && !_session.IsReplay;
+                        var part = (_session.SubSessionId, frame.GetInt("SessionNum"));
                         var snapshot = RaceStateBuilder.Build(frame, _session, Options,
                             lapHistory ??= new LapHistory(), fuelHistory ??= new FuelHistory(),
                             sectorTimer ??= new SectorTimer(), radarTracker ??= new RadarTracker(),
-                            referenceLaps);
+                            referenceLaps, teamSession ? LiveTiming?.Teammate(part) : null);
 
                         SetConnected(true);
                         SnapshotUpdated?.Invoke(snapshot);
+                        LiveTiming?.Update(teamSession, part, snapshot.LiveTiming!);
                     }
                 }
                 LastError = null;

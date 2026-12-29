@@ -7,6 +7,7 @@ using IracingOverlay.App.Settings;
 using IracingOverlay.App.Updates;
 using IracingOverlay.App.ViewModels;
 using IracingOverlay.Core;
+using IracingOverlay.Core.LiveTiming;
 using IracingOverlay.Core.Race;
 
 namespace IracingOverlay.App;
@@ -22,6 +23,7 @@ public partial class App : Application
     private TrayIcon? _tray;
     private SingleInstance? _instance;
     internal UpdateService Updates { get; private set; } = null!;
+    internal LiveTimingSender LiveTiming { get; private set; } = null!;
     internal bool IsExiting { get; private set; }
     private StandingsOverlay? _standings;
     private RelativeOverlay? _relative;
@@ -92,10 +94,13 @@ public partial class App : Application
 
         foreach (var o in Overlays) o.BlurEnabled = _settings.GlassBlur;
 
+        LiveTiming = new LiveTimingSender(UpdateService.Current.ToString());
+        LiveTiming.Configure(_settings.LiveTimingUrl ?? "", _settings.LiveTimingKey);
         _telemetry = new TelemetryService
         {
             UpdateHz = _settings.UpdateHz,
             Options = RaceOptionsFromSettings(),
+            LiveTiming = LiveTiming,
         };
         _telemetry.SnapshotUpdated += OnSnapshot;
         _telemetry.ConnectionChanged += connected => Dispatcher.BeginInvoke(() => SetConnected(connected));
@@ -161,6 +166,7 @@ public partial class App : Application
         Updates?.Dispose();
         _tray?.Dispose();
         _telemetry?.Dispose();
+        LiveTiming?.Dispose();
         _settings.Save();
         base.OnExit(e);
     }
@@ -233,6 +239,18 @@ public partial class App : Application
     internal void ApplyRaceOptions()
     {
         if (_telemetry != null) _telemetry.Options = RaceOptionsFromSettings();
+        _settings.Save();
+    }
+
+    /// <summary>The live timing website's address and key, as typed.</summary>
+    internal void SetLiveTiming(string url, string key)
+    {
+        url = url.Trim();
+        key = key.Trim();
+        if (url == (_settings.LiveTimingUrl ?? "") && key == _settings.LiveTimingKey) return;
+        _settings.LiveTimingUrl = url.Length > 0 ? url : null;
+        _settings.LiveTimingKey = key;
+        LiveTiming.Configure(url, key);
         _settings.Save();
     }
 

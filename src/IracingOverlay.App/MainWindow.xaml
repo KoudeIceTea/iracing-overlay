@@ -102,6 +102,40 @@
                             </DockPanel>
                         </Border>
 
+                        <TextBlock Style="{StaticResource SectionLabel}" Text="Live timing website" />
+                        <Border Style="{StaticResource SettingsGroup}">
+                            <StackPanel>
+                                <DockPanel Style="{StaticResource SettingRow}">
+                                    <TextBlock Style="{StaticResource RowIcon}" Text="&#xE774;" />
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource SettingName}" Text="URL" />
+                                        <TextBlock x:Name="LiveTimingUrlHint" Style="{StaticResource SettingHint}" />
+                                        <TextBox x:Name="LiveTimingUrl" Margin="0,8,0,0" MaxLength="2000" AutomationProperties.Name="Live timing URL"
+                                                 TextChanged="OnLiveTimingTyped" LostKeyboardFocus="OnLiveTimingEntered" KeyDown="OnLiveTimingKeyDown" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <DockPanel Style="{StaticResource SettingRow}">
+                                    <TextBlock Style="{StaticResource RowIcon}" Text="&#xE8D7;" />
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource SettingName}" Text="Key" />
+                                        <TextBlock Style="{StaticResource SettingHint}" Text="You get this from the website. It's saved encrypted, for this PC only." />
+                                        <PasswordBox x:Name="LiveTimingKey" Margin="0,8,0,0" MaxLength="2000" AutomationProperties.Name="Live timing key"
+                                                     PasswordChanged="OnLiveTimingTyped" LostKeyboardFocus="OnLiveTimingEntered" KeyDown="OnLiveTimingKeyDown" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource RowDivider}" />
+                                <DockPanel Style="{StaticResource SettingRow}">
+                                    <TextBlock Style="{StaticResource RowIcon}" Text="&#xE724;" />
+                                    <Button x:Name="LiveTimingTry" DockPanel.Dock="Right" Click="OnLiveTimingTry" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="LiveTimingTitle" Style="{StaticResource SettingName}" />
+                                        <TextBlock x:Name="LiveTimingHint" Style="{StaticResource SettingHint}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Style="{StaticResource SectionLabel}" Text="Updates" />
                         <Border Style="{StaticResource SettingsGroup}">
                             <StackPanel>

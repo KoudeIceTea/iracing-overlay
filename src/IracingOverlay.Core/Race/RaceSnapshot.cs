@@ -1,3 +1,5 @@
+using IracingOverlay.Core.LiveTiming;
+
 namespace IracingOverlay.Core.Race;
 
 /// <summary>How a car relates to the focus car in lap count (race sessions only).</summary>
@@ -140,6 +142,11 @@ public sealed record RaceSnapshot(
     public FuelSnapshot Fuel { get; init; } = new();
     public DeltaSnapshot Delta { get; init; } = new();
     public RadarSnapshot Radar { get; init; } = new();
+    /// <summary>
+    /// This moment as a packet for the live timing website, worked out when asked for. Only before the next snapshot is
+    /// built: it reads the lap history as it is now.
+    /// </summary>
+    internal Func<LiveTimingPacket>? LiveTiming { get; init; }
 }
 
 public sealed record RaceOptions(

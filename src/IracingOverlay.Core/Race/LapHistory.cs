@@ -22,7 +22,8 @@ public sealed class LapHistory
         if (!_cars.TryGetValue(driver.CarIdx, out var laps) || laps.UserId != driver.UserId || laps.Name != driver.UserName)
         {
             // On a driver swap the car still reports the previous driver's most recent lap.
-            laps = new DriverLaps(driver.UserId, driver.UserName, laps == null ? 0 : newest);
+            laps = laps == null ? new DriverLaps(driver.UserId, driver.UserName, 0, 0)
+                : new DriverLaps(driver.UserId, driver.UserName, newest, lastTime);
             _cars[driver.CarIdx] = laps;
         }
         // When joining mid-session, the best-lap record can also identify the immediately preceding lap.
@@ -38,7 +39,12 @@ public sealed class LapHistory
         return laps.Average();
     }
 
-    private sealed class DriverLaps(int userId, string name, int ignoreThrough)
+    /// <summary>The lap times known of the driver's last ten laps, oldest first.</summary>
+    internal IEnumerable<(int Number, float Seconds)> Recent(int carIdx) =>
+        _cars.TryGetValue(carIdx, out var laps) ? laps.Recent() : [];
+
+    /// <param name="staleTime">The previous driver's last lap time, which the car reports until the new one sets a time.</param>
+    private sealed class DriverLaps(int userId, string name, int ignoreThrough, float staleTime)
     {
         private readonly (int Number, float Seconds)[] _laps = new (int, float)[WindowSize];
         public int UserId { get; } = userId;
@@ -62,6 +68,20 @@ public sealed class LapHistory
                 count++;
             }
             return count >= 2 ? (float)(total / count) : 0;
+        }
+
+        /// <summary>
+        /// iRacing counts a lap up to two seconds before it gives its time, and gives none at all for some laps. Until
+        /// then the time is still the one of the lap before, so laps with exactly the same time are left out.
+        /// </summary>
+        public IEnumerable<(int Number, float Seconds)> Recent()
+        {
+            float before = staleTime;
+            foreach (var lap in _laps.Where(lap => lap.Number != 0 && lap.Number > Latest - WindowSize).OrderBy(lap => lap.Number))
+            {
+                if (lap.Seconds != before) yield return lap;
+                before = lap.Seconds;
+            }
         }
     }
 }

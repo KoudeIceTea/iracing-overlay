@@ -66,7 +66,8 @@ public partial class OverlayOptions : UserControl
         if (overlay is FuelOverlay)
         {
             DriverTitle.Visibility = DriverGroup.Visibility = Visibility.Collapsed;
-            ContentHint.Text = "Choose the consumption rows and drag to reorder them. Team session includes laps observed on this PC and appears in team events.";
+            ContentHint.Text = "Choose the consumption rows and drag to reorder them. While a teammate drives, the overlay shows their fuel " +
+                "if you both send to the live timing website (see General).";
         }
         else if (overlay is DeltaOverlay)
         {

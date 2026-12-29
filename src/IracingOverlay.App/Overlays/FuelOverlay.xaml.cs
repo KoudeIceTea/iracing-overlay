@@ -42,19 +42,18 @@ public partial class FuelOverlay : OverlayWindow
         HeaderBand.Update(_fuel);
         FooterBand.Update(_fuel);
         foreach (var row in _rows) row.Update(_fuel);
+        // Dimmed when a teammate who's driving hasn't been heard for a while.
+        HeaderBand.Opacity = FooterBand.Opacity = Table.Opacity = _fuel.Age.HasValue ? 0.55 : 1;
     }
 }
 
 internal sealed class FuelRow(string id, string label) : ObservableObject
 {
-    public string Label { get; } = label;
-    private string _usage = "—", _remaining = "—", _pits = "—";
+    private string _label = "", _usage = "—", _remaining = "—", _pits = "—";
+    public string Label { get => _label; private set => Set(ref _label, value); }
     public string Usage { get => _usage; private set => Set(ref _usage, value); }
     public string Remaining { get => _remaining; private set => Set(ref _remaining, value); }
-    /// <summary>
-    /// Races only: tanks of fuel still needed beyond what's on board at this consumption (0.00 = you can make it to
-    /// the end; 1.35 = two stops, the second one a short one).
-    /// </summary>
+    /// <summary>See <see cref="FuelSnapshot.PitsToEnd"/>.</summary>
     public string PitsToEnd { get => _pits; private set => Set(ref _pits, value); }
 
     public void Update(FuelSnapshot fuel)
@@ -65,11 +64,10 @@ internal sealed class FuelRow(string id, string label) : ObservableObject
             "Min" => fuel.Minimum, "Max" => fuel.Maximum,
             _ => null,
         };
-        Usage = burn?.ToString("0.00", CultureInfo.InvariantCulture) ?? "—";
-        // Both from the fuel on board at the line, so they change with the consumption, once a lap.
-        Remaining = burn > 0 && fuel.LineLevel is double atLine
-            ? (atLine / burn.Value).ToString("0.00", CultureInfo.InvariantCulture) : "—";
-        PitsToEnd = burn > 0 && fuel.LapsToGo is double toGo && fuel.LineLevel is double level && fuel.Capacity is > 0 and double tank
-            ? Math.Max(0, (toGo * burn.Value - level) / tank).ToString("0.00", CultureInfo.InvariantCulture) : "—";
+        Label = id == "Personal" && fuel.Driver != null ? "Their session" : label;
+        static string Text(double? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? "—";
+        Usage = Text(burn);
+        Remaining = Text(fuel.LapsLeft(burn));
+        PitsToEnd = Text(fuel.PitsToEnd(burn));
     }
 }
